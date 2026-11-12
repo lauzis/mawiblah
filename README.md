@@ -70,6 +70,15 @@ The initial version was built by hand. From version 1.0.9 onward, most changes h
 
 ## Change log
 
+### --- 1.1.10 ---
+- **Change:** the **Next send only** fields on a schedule start as the campaign's subject, content
+  title and content, ready to edit -- change a greeting without retyping the rest. Each field has a
+  reset button (↶, "Reset to the campaign's text"), and a note says when a field differs from the
+  campaign. On save, a field that is still the campaign's text is not stored as an override
+  (`Scheduler::setNextOverrides()` takes the campaign and compares, line endings normalised), so a
+  later edit to the campaign still reaches the send. Picking another campaign on the form moves the
+  fields you have not changed to its text and keeps the ones you have.
+
 ### --- 1.1.9 ---
 - **Change:** each scheduled send is a campaign of its own. When an occurrence (or its test run)
   comes due, the schedule copies its campaign into a run campaign titled with the send's date

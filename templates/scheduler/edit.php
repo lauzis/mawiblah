@@ -245,6 +245,35 @@ $scheduledCampaign = $isEdit ? Campaigns::getCampaignById((int) $scheduler->camp
                     </td>
                 </tr>
 
+                <?php
+                /*
+                 * The next send's text, starting from the campaign's own. A field left as
+                 * the campaign has it is not saved as a change (see save-scheduler), so a
+                 * later edit to the campaign still reaches the send. data-default holds the
+                 * campaign's text for the reset button; the script below swaps it when
+                 * another campaign is picked.
+                 */
+                $nextFields = [
+                    'next_subject' => [
+                        'label'    => __('Subject', 'mawiblah'),
+                        'value'    => $isEdit ? $scheduler->next_subject : '',
+                        'default'  => $scheduledCampaign ? (string) $scheduledCampaign->subject : '',
+                        'property' => 'subject',
+                    ],
+                    'next_content_title' => [
+                        'label'    => __('Content Title', 'mawiblah'),
+                        'value'    => $isEdit ? $scheduler->next_content_title : '',
+                        'default'  => $scheduledCampaign ? (string) $scheduledCampaign->contentTitle : '',
+                        'property' => 'contentTitle',
+                    ],
+                    'next_content' => [
+                        'label'    => __('Content', 'mawiblah'),
+                        'value'    => $isEdit ? $scheduler->next_content : '',
+                        'default'  => $scheduledCampaign ? (string) $scheduledCampaign->post_content : '',
+                        'property' => 'content',
+                    ],
+                ];
+                ?>
                 <tr>
                     <th scope="row" colspan="2" style="padding-bottom:0;">
                         <h2 style="margin:8px 0 0;"><?php esc_html_e('Next send only', 'mawiblah'); ?></h2>
@@ -253,49 +282,52 @@ $scheduledCampaign = $isEdit ? Campaigns::getCampaignById((int) $scheduler->camp
                             if ($isEdit && $scheduler->next_send > 0) {
                                 printf(
                                     /* translators: %s: date and time of the schedule's next send */
-                                    esc_html__('Replaces the campaign\'s text in the next send (%s) and its test run. Empty fields keep the campaign\'s own. Cleared after that send goes out; the campaign itself is not changed.', 'mawiblah'),
+                                    esc_html__('The campaign\'s text, to change for the next send (%s) and its test run. Anything left as the campaign has it follows the campaign. Changes are cleared after that send goes out; the campaign itself is not changed.', 'mawiblah'),
                                     esc_html(wp_date('Y-m-d H:i', (int) $scheduler->next_send, wp_timezone()))
                                 );
                             } else {
-                                esc_html_e('Replaces the campaign\'s text in the next send and its test run. Empty fields keep the campaign\'s own. Cleared after that send goes out; the campaign itself is not changed.', 'mawiblah');
+                                esc_html_e('The campaign\'s text, to change for the next send and its test run. Anything left as the campaign has it follows the campaign. Changes are cleared after that send goes out; the campaign itself is not changed.', 'mawiblah');
                             }
                             ?>
                         </p>
                     </th>
                 </tr>
 
+                <?php foreach ($nextFields as $fieldName => $field):
+                    $fieldId    = 'scheduler-' . str_replace('_', '-', $fieldName);
+                    $fieldValue = $field['value'] !== '' ? $field['value'] : $field['default'];
+                    ?>
                 <tr>
                     <th scope="row">
-                        <label for="scheduler-next-subject"><?php esc_html_e('Subject', 'mawiblah'); ?></label>
+                        <label for="<?php echo esc_attr($fieldId); ?>"><?php echo esc_html($field['label']); ?></label>
                     </th>
                     <td>
-                        <input type="text" id="scheduler-next-subject" name="next_subject" class="large-text"
-                               value="<?php echo $isEdit ? esc_attr($scheduler->next_subject) : ''; ?>"
-                               placeholder="<?php echo esc_attr($isEdit && $scheduledCampaign ? $scheduledCampaign->subject : ''); ?>">
+                        <div class="mawiblah-next-field" style="display:flex;gap:6px;align-items:flex-start;">
+                            <?php if ($fieldName === 'next_content'): ?>
+                                <textarea id="<?php echo esc_attr($fieldId); ?>" name="<?php echo esc_attr($fieldName); ?>" class="large-text" rows="6"
+                                          data-default="<?php echo esc_attr($field['default']); ?>"
+                                          data-property="<?php echo esc_attr($field['property']); ?>"><?php echo esc_textarea($fieldValue); ?></textarea>
+                            <?php else: ?>
+                                <input type="text" id="<?php echo esc_attr($fieldId); ?>" name="<?php echo esc_attr($fieldName); ?>" class="large-text"
+                                       value="<?php echo esc_attr($fieldValue); ?>"
+                                       data-default="<?php echo esc_attr($field['default']); ?>"
+                                       data-property="<?php echo esc_attr($field['property']); ?>">
+                            <?php endif; ?>
+                            <button type="button" class="button mawiblah-next-reset" data-for="<?php echo esc_attr($fieldId); ?>"
+                                    title="<?php esc_attr_e('Reset to the campaign\'s text', 'mawiblah'); ?>"
+                                    aria-label="<?php esc_attr_e('Reset to the campaign\'s text', 'mawiblah'); ?>">
+                                <span class="dashicons dashicons-undo" style="vertical-align:middle;"></span>
+                            </button>
+                        </div>
+                        <p class="description mawiblah-next-changed" data-for="<?php echo esc_attr($fieldId); ?>" style="display:none;color:#996800;">
+                            <?php esc_html_e('Changed for the next send.', 'mawiblah'); ?>
+                        </p>
+                        <?php if ($fieldName === 'next_content'): ?>
+                            <p class="description"><?php esc_html_e('The paragraph the template shows with [mawiblah_content]. HTML is allowed.', 'mawiblah'); ?></p>
+                        <?php endif; ?>
                     </td>
                 </tr>
-
-                <tr>
-                    <th scope="row">
-                        <label for="scheduler-next-content-title"><?php esc_html_e('Content Title', 'mawiblah'); ?></label>
-                    </th>
-                    <td>
-                        <input type="text" id="scheduler-next-content-title" name="next_content_title" class="large-text"
-                               value="<?php echo $isEdit ? esc_attr($scheduler->next_content_title) : ''; ?>"
-                               placeholder="<?php echo esc_attr($isEdit && $scheduledCampaign ? $scheduledCampaign->contentTitle : ''); ?>">
-                    </td>
-                </tr>
-
-                <tr>
-                    <th scope="row">
-                        <label for="scheduler-next-content"><?php esc_html_e('Content', 'mawiblah'); ?></label>
-                    </th>
-                    <td>
-                        <textarea id="scheduler-next-content" name="next_content" class="large-text" rows="6"
-                                  placeholder="<?php echo esc_attr($isEdit && $scheduledCampaign ? wp_strip_all_tags($scheduledCampaign->post_content) : ''); ?>"><?php echo $isEdit ? esc_textarea($scheduler->next_content) : ''; ?></textarea>
-                        <p class="description"><?php esc_html_e('The paragraph the template shows with [mawiblah_content]. HTML is allowed.', 'mawiblah'); ?></p>
-                    </td>
-                </tr>
+                <?php endforeach; ?>
 
             </tbody>
         </table>
@@ -590,5 +622,59 @@ $scheduledCampaign = $isEdit ? Campaigns::getCampaignById((int) $scheduler->camp
     toggleRows();
     toggleDndRow();
     toggleTestRunRow();
+
+    // ---- Next send only ----------------------------------------------------
+    // Each field starts as the campaign's text (data-default). The reset button
+    // puts it back; a note says when it differs. Picking another campaign moves
+    // every field still showing the old campaign's text to the new one's.
+    var campaignTexts = <?php
+        echo wp_json_encode(array_combine(
+            array_map(fn($c) => (string) $c->id, array_values($approvedCampaigns)),
+            array_map(fn($c) => [
+                'subject'      => (string) $c->subject,
+                'contentTitle' => (string) $c->contentTitle,
+                'content'      => (string) $c->post_content,
+            ], array_values($approvedCampaigns))
+        ) ?: new stdClass());
+    ?>;
+    var campaignSelect = document.getElementById('scheduler-campaign');
+    var nextFields = document.querySelectorAll('[data-property]');
+
+    function same(a, b) {
+        return a.replace(/\r\n/g, '\n').trim() === b.replace(/\r\n/g, '\n').trim();
+    }
+
+    function markChanged(field) {
+        var note = document.querySelector('.mawiblah-next-changed[data-for="' + field.id + '"]');
+        if (note) {
+            note.style.display = same(field.value, field.dataset.default) ? 'none' : '';
+        }
+    }
+
+    nextFields.forEach(function (field) {
+        field.addEventListener('input', function () { markChanged(field); });
+        markChanged(field);
+    });
+
+    document.querySelectorAll('.mawiblah-next-reset').forEach(function (button) {
+        button.addEventListener('click', function () {
+            var field = document.getElementById(button.dataset.for);
+            field.value = field.dataset.default;
+            markChanged(field);
+            field.focus();
+        });
+    });
+
+    campaignSelect.addEventListener('change', function () {
+        var texts = campaignTexts[campaignSelect.value] || {subject: '', contentTitle: '', content: ''};
+        nextFields.forEach(function (field) {
+            var newDefault = texts[field.dataset.property] || '';
+            if (same(field.value, field.dataset.default)) {
+                field.value = newDefault;
+            }
+            field.dataset.default = newDefault;
+            markChanged(field);
+        });
+    });
 }());
 </script>

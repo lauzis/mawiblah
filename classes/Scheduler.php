@@ -107,16 +107,43 @@ class Scheduler
      * Sets what the schedule's next send says instead of its campaign; an empty value
      * leaves the campaign's own.
      *
-     * @param int    $id           Scheduler post ID.
-     * @param string $subject      E-mail subject.
-     * @param string $contentTitle Content title ([mawiblah_title]).
-     * @param string $content      Content ([mawiblah_content]).
+     * The form shows the campaign's text in these fields to edit from, so pass the
+     * campaign: a value that is still the campaign's own is not stored as an override,
+     * and a later edit to the campaign reaches the send.
+     *
+     * @param int         $id           Scheduler post ID.
+     * @param string      $subject      E-mail subject.
+     * @param string      $contentTitle Content title ([mawiblah_title]).
+     * @param string      $content      Content ([mawiblah_content]).
+     * @param object|null $campaign     The schedule's campaign, whose text counts as no override.
      */
-    public static function setNextOverrides(int $id, string $subject, string $contentTitle, string $content): void
+    public static function setNextOverrides(int $id, string $subject, string $contentTitle, string $content, ?object $campaign = null): void
     {
-        update_post_meta($id, 'next_subject',       sanitize_text_field($subject));
-        update_post_meta($id, 'next_content_title', sanitize_text_field($contentTitle));
-        update_post_meta($id, 'next_content',       wp_kses_post(trim($content)));
+        $subject      = sanitize_text_field($subject);
+        $contentTitle = sanitize_text_field($contentTitle);
+        $content      = wp_kses_post(self::normaliseText($content));
+
+        if ($campaign) {
+            if ($subject === sanitize_text_field((string) $campaign->subject)) {
+                $subject = '';
+            }
+            if ($contentTitle === sanitize_text_field((string) $campaign->contentTitle)) {
+                $contentTitle = '';
+            }
+            if ($content === wp_kses_post(self::normaliseText((string) $campaign->post_content))) {
+                $content = '';
+            }
+        }
+
+        update_post_meta($id, 'next_subject',       $subject);
+        update_post_meta($id, 'next_content_title', $contentTitle);
+        update_post_meta($id, 'next_content',       $content);
+    }
+
+    /** Trims and gives text \n line ends: a textarea posts \r\n, the campaign may hold \n. */
+    private static function normaliseText(string $text): string
+    {
+        return trim(str_replace("\r\n", "\n", $text));
     }
 
     /** True when the schedule's next send replaces anything of its campaign's. */

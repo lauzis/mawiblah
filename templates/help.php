@@ -809,7 +809,7 @@ define('MAWIBLAH_BOUNCE_PASS', '…');</pre>
 
             <h3 style="margin-top:24px;"><?php esc_html_e('Changing the text of the next send', 'mawiblah'); ?></h3>
             <p>
-                <?php esc_html_e('Under "Next send only" on the schedule you can give the next send its own subject, content title ([mawiblah_title]) and content ([mawiblah_content]). Filled-in fields replace the campaign\'s in that send and its test run; empty fields keep the campaign\'s own, shown greyed out as a hint. After that send goes out the fields are cleared, and the following send uses the campaign\'s text again. If an occurrence does not send (its send condition said no, or the previous send was still running), the text waits for the next one.', 'mawiblah'); ?>
+                <?php esc_html_e('Under "Next send only" on the schedule you can give the next send its own subject, content title ([mawiblah_title]) and content ([mawiblah_content]). The fields start as the campaign\'s text: edit what should differ, and use the reset button next to a field to put the campaign\'s text back. Whatever you change replaces the campaign\'s text in that send and its test run; fields left as the campaign has them follow the campaign. After that send goes out the fields are cleared, and the following send uses the campaign\'s text again. If an occurrence does not send (its send condition said no, or the previous send was still running), the text waits for the next one.', 'mawiblah'); ?>
             </p>
 
             <h3 style="margin-top:24px;"><?php esc_html_e('Test run before each send', 'mawiblah'); ?></h3>

@@ -70,6 +70,7 @@ Technically yes, but it is not recommended. The plugin sends emails individually
 == Changelog ==
 
 = 1.1.12 =
+*   Change: the "new posts since last sent" send condition counts only posts in the campaign's language (WPML); the scheduler passes it as lang="..". Without a language every new post counts.
 *   Fix: a test e-mail no longer counts as an interaction for the do-not-disturb rule, so a tester is not skipped in the real send after a manual test.
 
 = 1.1.11 =

@@ -71,6 +71,9 @@ The initial version was built by hand. From version 1.0.9 onward, most changes h
 ## Change log
 
 ### --- 1.1.12 ---
+- **Change:** `mawiblah_new_posts_since_last_sent` takes `lang` and counts only posts in that
+  language (WPML); left out or `all`, every new post counts. The scheduler passes the campaign's
+  WPML language (`Campaigns::language()`), so a Latvian campaign is not sent for a Russian-only post.
 - **Fix:** a test e-mail is not a disturbance. A manual test send stamped the tester's
   `lastInteraction`, so the do-not-disturb rule then skipped them in the real send it was a preview
   of. `Subscribers::sentEmail()` now stamps it only for a real send; the scheduled test run already

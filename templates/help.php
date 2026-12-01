@@ -924,10 +924,14 @@ define('MAWIBLAH_BOUNCE_PASS', '…');</pre>
             <p>
                 <?php esc_html_e('Returns "yes" when at least one post has been published since the campaign\'s last campaignFinished timestamp. Returns empty string if no new posts exist. Useful for digest newsletters that should only go out when there is fresh content.', 'mawiblah'); ?>
             </p>
+            <p>
+                <?php esc_html_e('With WPML, the scheduler passes the campaign\'s language (lang="lv"), and only posts in that language count: a Latvian campaign is not sent for a post published only in Russian. Without a language (lang left out or lang="all"), every new post counts.', 'mawiblah'); ?>
+            </p>
 
             <h3 style="margin-top:24px;"><?php esc_html_e('Writing your own condition shortcode', 'mawiblah'); ?></h3>
             <p><?php esc_html_e('For developers. Register a shortcode and enter its name in the field; before each scheduled send the plugin calls it as shown below — this is not what goes into the field.', 'mawiblah'); ?></p>
-            <pre style="background:#f6f7f7;padding:8px 12px;border-radius:4px;overflow:auto;">[your_shortcode_name campaign_id="N"]</pre>
+            <pre style="background:#f6f7f7;padding:8px 12px;border-radius:4px;overflow:auto;">[your_shortcode_name campaign_id="N" lang="lv"]</pre>
+            <p><?php esc_html_e('lang is the campaign\'s WPML language, and is left out when there is none.', 'mawiblah'); ?></p>
             <p><?php esc_html_e('Where N is the campaign post ID, filled in by the plugin. Your handler must accept a campaign_id attribute and return a non-empty string to allow the send, or an empty string to block it.', 'mawiblah'); ?></p>
 
         </div>

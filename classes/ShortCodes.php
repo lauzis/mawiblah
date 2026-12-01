@@ -205,14 +205,19 @@ class ShortCodes
      * Send-condition shortcode: returns a non-empty string if any posts were published
      * after the campaign's last send, or empty string if none (→ skip the scheduled send).
      *
-     * Usage: [mawiblah_new_posts_since_last_sent campaign_id="123"]
+     * Usage: [mawiblah_new_posts_since_last_sent campaign_id="123" lang="lv"]
      *
-     * @param array $atts Shortcode attributes; requires 'campaign_id'.
+     * `lang` counts only posts in that language (as WPML has them); left out, empty or
+     * "all", every new post counts. The scheduler passes the campaign's own language
+     * when WPML knows it, so a Latvian campaign is not sent for a Russian-only post.
+     * Without WPML no post has a language to compare, and every new post counts.
+     *
+     * @param array $atts Shortcode attributes; requires 'campaign_id', optional 'lang'.
      * @return string Non-empty string when new posts exist, empty string otherwise.
      */
     public static function weHaveNewPostsSinceLastSentOut($atts): string
     {
-        $atts = shortcode_atts(['campaign_id' => 0], $atts, 'mawiblah_new_posts_since_last_sent');
+        $atts = shortcode_atts(['campaign_id' => 0, 'lang' => ''], $atts, 'mawiblah_new_posts_since_last_sent');
 
         $campaignId = (int) $atts['campaign_id'];
         if (!$campaignId) {
@@ -228,15 +233,34 @@ class ShortCodes
         }
 
         $since = date('Y-m-d H:i:s', $lastFinished);
+        $lang = strtolower(sanitize_key((string) $atts['lang']));
+        if ($lang === 'all') {
+            $lang = '';
+        }
 
-        $posts = get_posts([
-            'post_type'      => 'post',
-            'post_status'    => 'publish',
-            'posts_per_page' => 1,
-            'date_query'     => [['after' => $since, 'inclusive' => false]],
+        // All languages here (get_posts() suppresses WPML's filter); the language is
+        // compared per post below, which does not depend on the request's language.
+        $postIds = get_posts([
+            'post_type'        => 'post',
+            'post_status'      => 'publish',
+            'posts_per_page'   => $lang === '' ? 1 : 200,
+            'fields'           => 'ids',
+            'suppress_filters' => true,
+            'date_query'       => [['after' => $since, 'inclusive' => false]],
         ]);
 
-        return !empty($posts) ? 'yes' : '';
+        foreach ($postIds as $postId) {
+            if ($lang === '') {
+                return 'yes';
+            }
+
+            $postLang = apply_filters('wpml_element_language_code', null, ['element_id' => (int) $postId, 'element_type' => 'post']);
+            if (!$postLang || $postLang === $lang) {
+                return 'yes';
+            }
+        }
+
+        return '';
     }
 
     /** Returns an unsubscribe anchor tag with subscriber and campaign tracking parameters pre-filled as template placeholders. */

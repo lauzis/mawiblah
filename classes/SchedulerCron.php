@@ -307,7 +307,11 @@ class SchedulerCron
             );
         }
 
-        $output = trim(do_shortcode("[{$conditionShortcode} campaign_id='{$campaignPostId}']"));
+        // The campaign's language goes along, so a rule can count only what its
+        // readers can read; a rule that has no use for it ignores the attribute.
+        $language = Campaigns::language($campaignPostId);
+        $langAttr = $language !== '' ? " lang='{$language}'" : '';
+        $output   = trim(do_shortcode("[{$conditionShortcode} campaign_id='{$campaignPostId}'{$langAttr}]"));
 
         // What the rule answered, whichever way it went. Only its
         // refusals were logged, so a schedule with a condition that
@@ -316,6 +320,7 @@ class SchedulerCron
         Logs::addLog('scheduler', "Scheduler #{$scheduler->id}: send condition [{$conditionShortcode}] returned " . ($output === '' ? 'nothing' : '"' . mb_substr($output, 0, 80) . '"'), [
             'campaignPostId'           => $campaignPostId,
             'send_condition_shortcode' => $conditionShortcode,
+            'lang'                     => $language,
             'output'                   => mb_substr($output, 0, 200),
             'decision'                 => $output === '' ? 'skip' : 'send',
         ]);

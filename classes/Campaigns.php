@@ -474,6 +474,23 @@ class Campaigns
     }
 
     /**
+     * The campaign's language as WPML has it ("lv"), or '' when WPML is not there or
+     * does not know the campaign.
+     *
+     * @param int $campaignPostId Campaign post ID.
+     * @return string
+     */
+    public static function language(int $campaignPostId): string
+    {
+        $lang = apply_filters('wpml_element_language_code', null, [
+            'element_id'   => $campaignPostId,
+            'element_type' => self::postType(),
+        ]);
+
+        return is_string($lang) ? sanitize_key($lang) : '';
+    }
+
+    /**
      * When the campaign was last sent out: its own finish or that of the newest run
      * campaign copied from it, whichever is later.
      *

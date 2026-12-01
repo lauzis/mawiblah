@@ -793,15 +793,24 @@ class Subscribers
     }
 
     /**
-     * Marks an email as successfully sent and updates the last interaction timestamp.
+     * Marks an email as successfully sent and, for a real send, updates the last
+     * interaction timestamp.
      *
-     * @param int $subscriberId   Subscriber post ID.
-     * @param int $campaignPostId Campaign post ID.
+     * A test e-mail is not a disturbance: it goes to the testers ahead of the real
+     * send, and stamping lastInteraction made the do-not-disturb rule skip them for
+     * the real send it was a preview of. The scheduled test run already leaves the
+     * timestamp alone (CronSend::sendTestRun()); this covers the manual test send.
+     *
+     * @param int  $subscriberId   Subscriber post ID.
+     * @param int  $campaignPostId Campaign post ID.
+     * @param bool $testMode       Whether this was a test e-mail.
      */
     public static function sentEmail(int $subscriberId, int $campaignPostId, bool $testMode = false): void
     {
         self::markCampaignProcessed($subscriberId, $campaignPostId, $testMode);
-        self::updateLastInteraction($subscriberId);
+        if (!$testMode) {
+            self::updateLastInteraction($subscriberId);
+        }
     }
 
     /**

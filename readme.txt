@@ -3,7 +3,7 @@ Contributors: lauzis
 Tags: email, newsletter, marketing, mailchimp alternative, subscribers
 Requires at least: 5.0
 Tested up to: 6.9
-Stable tag: 1.1.11
+Stable tag: 1.1.12
 Requires PHP: 8.0
 License: GPLv3
 License URI: http://www.gnu.org/licenses/gpl.html
@@ -68,6 +68,9 @@ Technically yes, but it is not recommended. The plugin sends emails individually
 8. MVP version
 
 == Changelog ==
+
+= 1.1.12 =
+*   Fix: a test e-mail no longer counts as an interaction for the do-not-disturb rule, so a tester is not skipped in the real send after a manual test.
 
 = 1.1.11 =
 *   Campaign Statistics of a scheduled campaign show each send on its own, newest first: the send on the page open, earlier ones folded underneath. Sends from before each send had its own campaign are split by date.

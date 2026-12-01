@@ -70,6 +70,12 @@ The initial version was built by hand. From version 1.0.9 onward, most changes h
 
 ## Change log
 
+### --- 1.1.12 ---
+- **Fix:** a test e-mail is not a disturbance. A manual test send stamped the tester's
+  `lastInteraction`, so the do-not-disturb rule then skipped them in the real send it was a preview
+  of. `Subscribers::sentEmail()` now stamps it only for a real send; the scheduled test run already
+  left it alone.
+
 ### --- 1.1.11 ---
 - **Change:** the **Campaign Statistics** box of a scheduled campaign shows each send of its
   schedule on its own, newest first: the send on the page open, the others folded under it, each

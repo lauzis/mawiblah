@@ -70,6 +70,15 @@ The initial version was built by hand. From version 1.0.9 onward, most changes h
 
 ## Change log
 
+### --- 1.1.11 ---
+- **Change:** the **Campaign Statistics** box of a scheduled campaign shows each send of its
+  schedule on its own, newest first: the send on the page open, the others folded under it, each
+  with its date, sent count, "clicked by" and clicks in the heading and a link to its campaign
+  (`Campaigns::scheduleRuns()`, up to 12 sends). Sends made before each send had a campaign of its
+  own all sit in the schedule's campaign: their sent counts come from the run history and their day
+  and hour charts count only the clicks and opens between that send and the next, so September's
+  and October's clicks no longer add up in one chart. A campaign outside a schedule shows as before.
+
 ### --- 1.1.10 ---
 - **Change:** the **Next send only** fields on a schedule start as the campaign's subject, content
   title and content, ready to edit -- change a greeting without retyping the rest. Each field has a

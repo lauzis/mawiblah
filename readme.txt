@@ -3,7 +3,7 @@ Contributors: lauzis
 Tags: email, newsletter, marketing, mailchimp alternative, subscribers
 Requires at least: 5.0
 Tested up to: 6.9
-Stable tag: 1.1.10
+Stable tag: 1.1.11
 Requires PHP: 8.0
 License: GPLv3
 License URI: http://www.gnu.org/licenses/gpl.html
@@ -68,6 +68,9 @@ Technically yes, but it is not recommended. The plugin sends emails individually
 8. MVP version
 
 == Changelog ==
+
+= 1.1.11 =
+*   Campaign Statistics of a scheduled campaign show each send on its own, newest first: the send on the page open, earlier ones folded underneath. Sends from before each send had its own campaign are split by date.
 
 = 1.1.10 =
 *   "Next send only" fields start as the campaign's text, ready to edit, with a reset button each. Text left as the campaign has it is not saved as a change.

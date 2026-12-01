@@ -9,7 +9,7 @@ $lastCampaign = $data['campaign'];
         <section>
             <h2><?= esc_html($campaignTitle) ?> - <?= __('Open active days', 'mawiblah'); ?></h2>
             <?php
-            $activeDays = Campaigns::getOpenTimesByDayOfWeek($lastCampaign->id);
+            $activeDays = Campaigns::getOpenTimesByDayOfWeek($lastCampaign->id, (int) ($data['from'] ?? 0), (int) ($data['to'] ?? 0));
             $dataForBarGraph = [];
             $dataForBarGraph[__('Weekdays', 'mawiblah')] = [];
             $headers = [__('Day', 'mawiblah'), __('Opens', 'mawiblah')];

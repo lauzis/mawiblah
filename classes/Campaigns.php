@@ -240,25 +240,108 @@ class Campaigns
 
         \Mawiblah\Templates::loadTemplate('stats/styles.php', []);
 
-        $rawStats = self::getStatsForCampaign($campaign);
-        $conversionStats = self::getConversionStatsForCampaign($campaign);
+        // A schedule's sends: one section each, newest first. The run on this
+        // page is open, the others are folded under it.
+        $runs = self::scheduleRuns($campaign);
+        if (!$runs) {
+            self::renderStats($campaign, $campaign->post_title);
+            return;
+        }
 
+        $openIndex = 0;
+        foreach ($runs as $i => $run) {
+            if ((int) $run['campaign']->id === (int) $campaign->id && !$run['legacy']) {
+                $openIndex = $i;
+                break;
+            }
+        }
+
+        echo '<div class="mawiblah-runs">';
+        foreach ($runs as $i => $run) {
+            $label = wp_date('Y-m-d H:i', (int) $run['started']);
+            $summary = [
+                sprintf(__('sent %s', 'mawiblah'), number_format_i18n((int) $run['sent'])),
+            ];
+            if ($run['uniqueUsers'] !== null) {
+                $summary[] = sprintf(__('clicked by %s', 'mawiblah'), number_format_i18n((int) $run['uniqueUsers']));
+            }
+            $summary[] = sprintf(__('clicks %s', 'mawiblah'), number_format_i18n((int) $run['clicks']));
+            if (!$run['finished']) {
+                $summary[] = __('still sending', 'mawiblah');
+            }
+
+            printf(
+                '<details class="mawiblah-run"%s><summary><strong>%s</strong> <span>%s</span>%s</summary>',
+                $i === $openIndex ? ' open' : '',
+                esc_html($label),
+                esc_html(implode(' · ', $summary)),
+                (int) $run['campaign']->id !== (int) $campaign->id
+                    ? ' <a href="' . esc_url(get_edit_post_link($run['campaign']->id)) . '">' . esc_html__('open campaign', 'mawiblah') . '</a>'
+                    : ''
+            );
+
+            if ($run['legacy']) {
+                echo '<p class="description">' . esc_html(
+                    $run['latestLegacy']
+                        ? __('Sent before each send had a campaign of its own, so this campaign holds earlier sends too. Sent counts are this send\'s; links and "clicked by" may include late clicks on earlier sends; the day and hour charts count only clicks after this send started.', 'mawiblah')
+                        : __('Sent before each send had a campaign of its own. Sent counts are from the schedule\'s run history; per-link counts and "clicked by" were not kept per send, so only the clicks between this send and the next are shown.', 'mawiblah')
+                ) . '</p>';
+            }
+
+            self::renderStats($run['statsCampaign'], $label, (int) $run['from'], (int) $run['to'], !$run['legacy'] || $run['latestLegacy']);
+            echo '</details>';
+        }
+        echo '</div>';
+        echo '<style>
+            .mawiblah-run { border: 1px solid #dcdcde; border-radius: 4px; margin: 0 0 8px; background: #fff; }
+            .mawiblah-run > summary { cursor: pointer; padding: 10px 12px; font-size: 14px; }
+            .mawiblah-run > summary span { color: #50575e; margin-left: 6px; }
+            .mawiblah-run > summary a { margin-left: 8px; font-size: 12px; }
+            .mawiblah-run[open] > summary { border-bottom: 1px solid #dcdcde; background: #f6f7f7; }
+            .mawiblah-run > .description { margin: 10px 12px 0; }
+            .mawiblah-run > .wrap.mawiblah { padding: 0 12px 12px; }
+        </style>';
+    }
+
+    /**
+     * The stats charts for one send.
+     *
+     * @param object $campaign  Campaign whose counters to show.
+     * @param string $title     Heading of each chart.
+     * @param int    $from      Count click and open times from here (0: all).
+     * @param int    $to        ... up to here (0: no end).
+     * @param bool   $withLinks Show the counter charts and the links table; false for a
+     *                          send whose counters were not kept on their own.
+     */
+    private static function renderStats(object $campaign, string $title, int $from = 0, int $to = 0, bool $withLinks = true): void
+    {
         $campaignData = [
             'campaign' => $campaign,
-            'title' => $campaign->post_title,
-            'stats' => $rawStats
-        ];
-
-        $conversionData = [
-            'campaign' => $campaign,
-            'title' => $campaign->post_title,
-            'stats' => $conversionStats
+            'title' => $title,
+            'stats' => self::getStatsForCampaign($campaign),
+            'from' => $from,
+            'to' => $to,
         ];
 
         echo '<div class="wrap mawiblah">';
-        \Mawiblah\Templates::loadTemplate('stats/campaign-raw.php', $campaignData);
-        \Mawiblah\Templates::loadTemplate('stats/campaign-conversion.php', $conversionData);
-        \Mawiblah\Templates::loadTemplate('stats/last-links.php', $campaignData);
+        if ($withLinks) {
+            \Mawiblah\Templates::loadTemplate('stats/campaign-raw.php', $campaignData);
+            \Mawiblah\Templates::loadTemplate('stats/campaign-conversion.php', array_merge($campaignData, [
+                'stats' => self::getConversionStatsForCampaign($campaign),
+            ]));
+            \Mawiblah\Templates::loadTemplate('stats/last-links.php', $campaignData);
+        } else {
+            // Only what was kept for this send: no zeros for what was not.
+            echo '<section><h2>' . esc_html($title) . ' - ' . esc_html__('Campaign raw stats', 'mawiblah') . '</h2><div class="graph-wrap">';
+            \Mawiblah\Templates::renderTable([__('Stat', 'mawiblah'), __('Count', 'mawiblah')], [
+                [__('Sent emails', 'mawiblah'), number_format_i18n((int) $campaign->emailsSend)],
+                [__('Email sending failed', 'mawiblah'), number_format_i18n((int) $campaign->emailsFailed)],
+                [__('Email sending skipped', 'mawiblah'), number_format_i18n((int) $campaign->emailsSkipped)],
+                [__('Unsubscribed', 'mawiblah'), number_format_i18n((int) $campaign->emailsUnsubed)],
+                [__('Links clicked', 'mawiblah'), number_format_i18n((int) $campaign->linksClicked)],
+            ]);
+            echo '</div></section>';
+        }
         \Mawiblah\Templates::loadTemplate('stats/last-days.php', $campaignData);
         \Mawiblah\Templates::loadTemplate('stats/last-hours.php', $campaignData);
         if (\Mawiblah\Settings::openTrackingEnabled()) {
@@ -266,6 +349,117 @@ class Campaigns
             \Mawiblah\Templates::loadTemplate('stats/last-open-hours.php', $campaignData);
         }
         echo '</div>';
+    }
+
+    /** How many sends of a schedule the stats box shows. */
+    const STATS_RUNS_SHOWN = 12;
+
+    /**
+     * The sends of the schedule a campaign belongs to, newest first, for the stats box.
+     *
+     * A run campaign holds one send. A schedule's own campaign held every send made
+     * before runs had campaigns of their own (a "legacy" send): their counters were
+     * overwritten each time, so the sent counts come from the schedule's run history
+     * and the click and open times are split by when each send started.
+     *
+     * @param object $campaign Campaign with meta attached.
+     * @return array<int, array<string, mixed>> Empty when the campaign is not a schedule's.
+     */
+    public static function scheduleRuns(object $campaign): array
+    {
+        $schedulerId = (int) ($campaign->scheduler_id ?? 0);
+        if (!$schedulerId) {
+            foreach (\Mawiblah\Scheduler::getAll() as $scheduler) {
+                if ((int) $scheduler->campaign_id === (int) $campaign->id) {
+                    $schedulerId = (int) $scheduler->id;
+                    break;
+                }
+            }
+        }
+        if (!$schedulerId) {
+            return [];
+        }
+
+        $history = array_values(array_filter(
+            \Mawiblah\Scheduler::getRuns($schedulerId),
+            static fn ($run) => empty($run['test']) && !empty($run['campaign_id']) && !empty($run['started'])
+        ));
+        usort($history, static fn ($a, $b) => (int) $b['started'] <=> (int) $a['started']);
+        $history = array_slice($history, 0, self::STATS_RUNS_SHOWN);
+
+        $runs = [];
+        $nextLegacyStart = [];
+        $loaded = [];
+
+        foreach ($history as $entry) {
+            $id = (int) $entry['campaign_id'];
+            $loaded[$id] = $loaded[$id] ?? self::getCampaignById($id);
+            $runCampaign = $loaded[$id];
+            if (!$runCampaign) {
+                continue;
+            }
+
+            $legacy = !(int) get_post_meta($id, self::RUN_SCHEDULER_META, true);
+            $latestLegacy = $legacy && !isset($nextLegacyStart[$id]);
+            $from = $legacy ? (int) $entry['started'] : 0;
+            $to = $legacy ? (int) ($nextLegacyStart[$id] ?? 0) : 0;
+
+            $statsCampaign = $runCampaign;
+            $uniqueUsers = is_numeric($runCampaign->uniqueUserClicks) ? (int) $runCampaign->uniqueUserClicks : 0;
+            $clicks = count(self::timesWithin(get_post_meta($id, 'click_time', false), $from, $to));
+
+            if ($legacy && !$latestLegacy) {
+                // Counters of a send that a later one overwrote: from the run history.
+                $statsCampaign = clone $runCampaign;
+                $statsCampaign->emailsSend = (int) ($entry['sent'] ?? 0);
+                $statsCampaign->emailsFailed = (int) ($entry['failed'] ?? 0);
+                $statsCampaign->emailsSkipped = (int) ($entry['skipped'] ?? 0);
+                $statsCampaign->emailsUnsubed = (int) ($entry['unsubed'] ?? 0);
+                $statsCampaign->emailsNewlyUnsubed = '';
+                $statsCampaign->uniqueUserClicks = '';
+                $statsCampaign->linksClicked = $clicks;
+                $statsCampaign->emailsOpened = count(self::timesWithin(get_post_meta($id, 'open_time', false), $from, $to));
+                $uniqueUsers = null;
+            }
+
+            if ($legacy) {
+                $nextLegacyStart[$id] = (int) $entry['started'];
+            }
+
+            $runs[] = [
+                'campaign' => $runCampaign,
+                'statsCampaign' => $statsCampaign,
+                'started' => (int) $entry['started'],
+                'finished' => (int) ($entry['finished'] ?? 0),
+                'sent' => (int) ($legacy && !$latestLegacy ? ($entry['sent'] ?? 0) : $runCampaign->emailsSend),
+                'uniqueUsers' => $uniqueUsers,
+                'clicks' => $clicks,
+                'legacy' => $legacy,
+                'latestLegacy' => $latestLegacy,
+                'from' => $from,
+                'to' => $to,
+            ];
+        }
+
+        return $runs;
+    }
+
+    /**
+     * The timestamps within [$from, $to); 0 leaves that end open.
+     *
+     * @param array $times Unix timestamps (post meta strings).
+     * @return array
+     */
+    private static function timesWithin(array $times, int $from, int $to): array
+    {
+        if (!$from && !$to) {
+            return $times;
+        }
+
+        return array_values(array_filter($times, static function ($time) use ($from, $to) {
+            $time = (int) $time;
+            return (!$from || $time >= $from) && (!$to || $time < $to);
+        }));
     }
 
     /**
@@ -1049,14 +1243,14 @@ class Campaigns
      * @param int $campaignPostId Campaign post ID.
      * @return array Map of weekday name to click count.
      */
-    public static function getClickTimesByDayOfWeek(int $campaignPostId): array
+    public static function getClickTimesByDayOfWeek(int $campaignPostId, int $from = 0, int $to = 0): array
     {
         $campaign = self::getCampaignById($campaignPostId);
         if (!$campaign) {
             return [];
         }
 
-        $clickTimes = get_post_meta($campaign->id, 'click_time', false);
+        $clickTimes = self::timesWithin(get_post_meta($campaign->id, 'click_time', false), $from, $to);
 
         if (empty($clickTimes)) {
             return [
@@ -1131,14 +1325,14 @@ class Campaigns
      * @param int $campaignPostId Campaign post ID.
      * @return array Map of hour integer to click count.
      */
-    public static function getClickTimesByHourOfDay(int $campaignPostId): array
+    public static function getClickTimesByHourOfDay(int $campaignPostId, int $from = 0, int $to = 0): array
     {
         $campaign = self::getCampaignById($campaignPostId);
         if (!$campaign) {
             return [];
         }
 
-        $clickTimes = get_post_meta($campaign->id, 'click_time', false);
+        $clickTimes = self::timesWithin(get_post_meta($campaign->id, 'click_time', false), $from, $to);
 
 
         if (empty($clickTimes)) {
@@ -1200,14 +1394,14 @@ class Campaigns
      * @param int $campaignPostId Campaign post ID.
      * @return array Map of hour integer to open count.
      */
-    public static function getOpenTimesByHourOfDay(int $campaignPostId): array
+    public static function getOpenTimesByHourOfDay(int $campaignPostId, int $from = 0, int $to = 0): array
     {
         $hourStats = [];
         for ($i = 0; $i < 24; $i++) {
             $hourStats[$i] = 0;
         }
 
-        $openTimes = get_post_meta($campaignPostId, 'open_time', false);
+        $openTimes = self::timesWithin(get_post_meta($campaignPostId, 'open_time', false), $from, $to);
         foreach ($openTimes as $timestamp) {
             $hour = (int) date('G', (int) $timestamp);
             if (isset($hourStats[$hour])) {
@@ -1224,7 +1418,7 @@ class Campaigns
      * @param int $campaignPostId Campaign post ID.
      * @return array Map of weekday name to open count.
      */
-    public static function getOpenTimesByDayOfWeek(int $campaignPostId): array
+    public static function getOpenTimesByDayOfWeek(int $campaignPostId, int $from = 0, int $to = 0): array
     {
         $dayStats = [
             'Monday'    => 0,
@@ -1236,7 +1430,7 @@ class Campaigns
             'Sunday'    => 0,
         ];
 
-        $openTimes = get_post_meta($campaignPostId, 'open_time', false);
+        $openTimes = self::timesWithin(get_post_meta($campaignPostId, 'open_time', false), $from, $to);
         foreach ($openTimes as $timestamp) {
             $dayOfWeek = date('l', (int) $timestamp);
             if (isset($dayStats[$dayOfWeek])) {

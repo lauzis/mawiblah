@@ -9,7 +9,7 @@ $lastCampaign = $data['campaign'];
         <section>
             <h2><?= esc_html($campaignTitle) ?> - <?= __('Active hours', 'mawiblah'); ?></h2>
             <?php
-            $activeHours = Campaigns::getClickTimesByHourOfDay($lastCampaign->id);
+            $activeHours = Campaigns::getClickTimesByHourOfDay($lastCampaign->id, (int) ($data['from'] ?? 0), (int) ($data['to'] ?? 0));
             $dataForBarGraph = [];
             $dataForBarGraph[__('Hours', 'mawiblah')] = [];
             $headers=[__('Hour', 'mawiblah'), __('Count', 'mawiblah')];

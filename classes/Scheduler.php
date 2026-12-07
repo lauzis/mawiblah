@@ -218,6 +218,37 @@ class Scheduler
     }
 
     /**
+     * Sends the schedule's next letter to one address, as a test.
+     *
+     * The next letter is the next occurrence's run campaign, the copy its scheduled
+     * test run and its real send use, with this schedule's next-send changes, so
+     * what arrives is what will go out. It is made now if the test run has not made
+     * it yet. A schedule with no send ahead (paused, completed, or one whose time
+     * has passed) has no next letter: the campaign itself is sent as it stands.
+     *
+     * @param object $scheduler Scheduler with meta attached.
+     * @param string $email     Where the test copy goes.
+     * @return array{sent:bool, reason:string, campaign_id:int, next_send:int} next_send is 0 when the campaign itself was sent.
+     */
+    public static function sendTestEmail(object $scheduler, string $email): array
+    {
+        $nextSend   = (int) $scheduler->next_send;
+        $campaignId = (int) $scheduler->campaign_id;
+
+        if ($scheduler->status === 'active' && $nextSend > time()) {
+            $runId = self::prepareRunCampaign($scheduler);
+            if (!$runId) {
+                return ['sent' => false, 'reason' => __('the campaign for this send could not be created', 'mawiblah'), 'campaign_id' => $campaignId, 'next_send' => $nextSend];
+            }
+            $campaignId = $runId;
+        } else {
+            $nextSend = 0;
+        }
+
+        return CronSend::sendTestEmail($campaignId, $email) + ['campaign_id' => $campaignId, 'next_send' => $nextSend];
+    }
+
+    /**
      * Deletes the run campaign prepared for the next occurrence, if it never started sending.
      *
      * For an occurrence that does not send (refused, or the previous one still running): its

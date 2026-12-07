@@ -23,14 +23,16 @@ So... "Fine... will do my own Mailchimp... with blackjack and hookers"
 ## What it does
 - Sends out emails to the email list.
 - The email list is collected via Gravity Forms entries, but one can add the mailing list manually.
-- **Native subscription form** — embed a sign-up form anywhere via `[mawiblah_subscribe_form]` shortcode or Gutenberg block, with honeypot + optional reCAPTCHA v3 spam protection.
+- **Native subscription form** — embed a sign-up form anywhere via `[mawiblah_subscribe_form]` shortcode or Gutenberg block, with honeypot + optional reCAPTCHA (v2 checkbox or invisible v3) spam protection.
 - The email template that is sent out is generated via shortcodes.
-- Includes unsubscribe functionality.
-- Imports a list of unsubscribed users from Mailchimp.
-- Imports the audience from Gravity Form entries.
-- Tracks clicks for the campaigns (both total and unique per session).
-- Tracks the timing of clicks for the campaigns.
-- Logs the actions.
+- Sends in the background through WP-Cron in batches, or one by one from the browser.
+- **Scheduler** — once, daily, weekly or monthly sends, each sent as a campaign of its own, with a send condition (e.g. only when there are new posts), a test run to the testers before each send, a test e-mail to any address, text changes for the next send only, a per-schedule do-not-disturb threshold and a run history.
+- Includes unsubscribe functionality, with RFC 8058 one-click unsubscribe headers.
+- **Bounced Emails** — reads the bounce mailbox over IMAP and applies each report to the subscriber once decided.
+- Imports subscribers from CSV, Gravity Form entries, and a list of unsubscribed users from Mailchimp.
+- Tracks clicks for the campaigns (total, and unique per subscriber), their timing, and optionally opens.
+- Logs the actions to files, and errors to Slack.
+- Subscriber-facing texts in Latvian, Russian and Spanish.
 
 📖 **[View detailed documentation](DOCUMENTATION.md)** for feature detailed explanations.
 
@@ -54,7 +56,7 @@ The initial version was built by hand. From version 1.0.9 onward, most changes h
 | **SMTP / Delivery Backend**     | Uses WordPress mail system (SMTP or `wp_mail`)   | Mailchimp’s dedicated infrastructure        | Same                                   |
 | **Form Integration**            | Gravity Forms + native subscription form (shortcode & Gutenberg block) | Native signup forms      | Advanced forms, popups                 |
 | **Email Templates**             | Shortcode-based + HTML                           | Drag-and-drop editor                        | Advanced email builder                 |
-| **Automation**                  | ❌ Not available at current version              | ✅ Basic (welcome emails)                   | ✅ Multi-step automation               |
+| **Automation**                  | ⚠️ Scheduled & recurring sends with send conditions; no multi-step flows | ✅ Basic (welcome emails)                   | ✅ Multi-step automation               |
 | **Click Tracking**              | ✅ Basic (clicks & timing logged)                | ✅ Basic reports                             | ✅ Advanced click stats                |
 | **Open Tracking**               | ❌ No tracking at current version                | ✅                                           | ✅                                      |
 | **Unsubscribe Support**         | ✅ RFC 8058 one-click + confirmation flow        | ✅ Compliant unsubscribe handling            | ✅                                      |
@@ -69,6 +71,31 @@ The initial version was built by hand. From version 1.0.9 onward, most changes h
 
 
 ## Change log
+
+### --- 1.1.13 ---
+- **New:** a **Send test e-mail** box on a schedule's edit screen. It sends the next send's letter --
+  the occurrence's run campaign, with the schedule's "Next send only" changes -- to one address,
+  prefilled with the site admin's, with `[Test]` before the subject. Until now the only way to see a
+  scheduled letter was the scheduled test run, which goes to the campaign's testers on its own day.
+  The copy is made now if the test run has not made it yet, and the test run and the real send then
+  use it. Nothing changes: no counters, no send state (the "sending" status `lockTemplate()` sets is
+  put back), no run in the history, and the address is not marked as sent under either key. A
+  subscriber's address is filled in as that subscriber; any other address gets a stand-in. A paused
+  or finished schedule, with no send ahead, sends the campaign as it stands.
+  `Scheduler::sendTestEmail()`, `CronSend::sendTestEmail()`.
+- **Fix:** open tracking could not be switched on. The 1.0.40 reCAPTCHA change gave the **Enable
+  open tracking** field the reCAPTCHA choices (Disabled / v2 / v3) as well, and
+  `Settings::openTrackingEnabled()` only accepts `enabled`, which was no longer an option -- a select
+  reads a value it does not offer as its default, `disabled`. The field offers Disabled / Enabled
+  again. `SettingsSchemaTest` checks the field and the getter agree.
+- **Docs:** DOCUMENTATION.md, the Help page and AGENT.md brought up to date: every REST route, the
+  developer hooks, all shipped shortcodes, the reCAPTCHA v2/v3, logging, Slack and open-tracking
+  settings, where audience hashes come from, PHP 8.2, the `lang` attribute of the new-posts
+  condition, and how to run the tests. The changelogs gained the versions they were missing
+  (readme.txt 1.0.30–1.0.34, 1.0.39–1.0.41, 1.0.45–1.1.8; README 1.0.31–1.0.38 and 1.1.7).
+- **Tests:** `SubscriptionFormTest` had failed since 1.0.18 (the route answers a `WP_REST_Response`)
+  and 1.1.7 (an audience list has to be signed); it signs its lists like the rendered form, and a new
+  test checks that an unsigned list is refused. The whole suite passes again.
 
 ### --- 1.1.12 ---
 - **Change:** `mawiblah_new_posts_since_last_sent` takes `lang` and counts only posts in that
@@ -143,6 +170,17 @@ The initial version was built by hand. From version 1.0.9 onward, most changes h
   hid the first click in the next. The session also put a `PHPSESSID` cookie and `no-store`
   headers on the page, which keeps it out of a page cache. `resetCounters()` clears the new
   meta with the counters. Numbers from earlier sends stay as they were counted.
+
+### --- 1.1.7 ---
+- **Security:** the public subscribe route accepts only an audience list signed by
+  `SubscriptionForm::renderForm()` (an HMAC with the auth salt, sent as `audienceSignature`), and
+  never adds the Unsubed audience -- a request could name any audience it liked before.
+- **Security:** step one of unsubscribing shows the confirmation (and its token) only when the
+  link's subscriber hash matches the one stored for the address; anything else gets the page an
+  unknown address gets, so the page no longer tells whether an address is on the list. Links in
+  sent e-mails carry both values and keep working.
+- **Change:** new subscriber hashes, audience hashes and unsubscribe tokens are random
+  (`Helpers::randomHash()`) rather than derived from ids and addresses. Stored values are kept.
 
 ### --- 1.1.6 ---
 - **Fix:** a background send could stop halfway, for good. A batch hands over to the next one
@@ -460,6 +498,35 @@ The initial version was built by hand. From version 1.0.9 onward, most changes h
   place campaign templates come from. Shortcodes are evaluated, then
   `{{confirm_url}}`, `{{site_name}}` and `{{subscriber_email}}` are filled. With
   no such file the plain-text letter is sent exactly as before.
+
+### --- 1.0.38 ---
+- **Fix:** subscriber audiences were public. `register_taxonomy()` defaults `public` to true, so every
+  audience had a front-end archive at `/subscriber-category/<slug>/`, and an SEO plugin listed them in
+  the sitemap. The taxonomy is now `public => false` with no rewrite; wp-admin is unchanged. Flush
+  rewrite rules once (Settings → Permalinks) after upgrading.
+
+### --- 1.0.37 ---
+- **New:** everything a subscriber reads is translated into Latvian, Russian and Spanish -- the
+  subscription form and its confirmation mail, the unsubscribe flow, and the headings the newsletter
+  shortcodes write. 31 strings in the plugin's own `languages/` folder; the admin stays in English.
+
+### --- 1.0.36 ---
+- **New:** a "Send a test message" button beside the Slack webhook field, and the Tests page's
+  Logging scenario posts to Slack when a webhook is set.
+- **Changed:** scheduler and send logs say what happened: "Scheduled check started/finished" with
+  counts and duration, "Batch started/finished" with progress, "Campaign finished" with final counts.
+  Bundled wp-plugin-packages 1.16.0.
+
+### --- 1.0.35 ---
+- **New:** log entries can be sent to a Slack incoming webhook: errors only (default) or every entry,
+  errors even with file logging off. Fire-and-forget, `https://` only. Bundled wp-plugin-packages 1.15.0.
+
+### --- 1.0.31 – 1.0.34 ---
+- **Changed:** the settings page, logging and the setup notice moved onto the shared
+  `lauzis/wp-plugin-packages` (settings on Carbon Fields, from `config/settings.json`); the legacy
+  `enable-db-log` logging value is normalised on upgrade.
+- **New:** the plugin version is shown in the admin footer.
+- **Fix:** the Settings menu icon and the Tests page after the move.
 
 ### --- 1.0.30 ---
 - **Fix:** `Settings::get_sections()` was calling `check_admin_referer('gae-settings-group-options')` on any request with non-empty `$_POST`, not just submissions of mawiblah's own settings page. Since this method is reached from `SchedulerCron::init()` on WordPress's global `init` hook (via `Settings::schedulerInterval()`/`getOption()`), it ran on every single request site-wide — so *any* POST request anywhere on the site (other plugins' settings saves, AJAX calls, even the login form) died with "The link you followed has expired," since none of those carry mawiblah's specific nonce. Now only checks the nonce when `$_GET['page']` is actually mawiblah's settings page slug.

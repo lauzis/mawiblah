@@ -12,6 +12,13 @@
 - [Subscriber Management](#subscriber-management)
 - [Scheduler](#scheduler)
 - [Settings](#settings)
+- [Dashboard Statistics](#dashboard-statistics)
+- [Individual Campaign Statistics](#individual-campaign-statistics)
+- [Subscription Form](#subscription-form-1)
+- [REST Endpoints](#rest-endpoints)
+- [Developer Hooks](#developer-hooks)
+- [API Functions](#api-functions)
+- [Send Condition Shortcodes](#send-condition-shortcodes)
 
 ## Features Overview
 
@@ -345,9 +352,12 @@ The built-in `mawiblah_` shortcodes are examples rather than the whole vocabular
 | `[mawiblah_unsubscribe]` | The unsubscribe link for this recipient |
 | `[mawiblah_logo_src]`, `[mawiblah_logo_alt]` | Site logo image and alt text |
 | `[mawiblah_website_url]` | Site URL |
-| `[mawiblah_social_profiles]` | Configured social profile links |
-| `[mawiblah_newest_articles count="3"]` | A list of the newest posts |
+| `[mawiblah_social_profiles]` | A fixed Facebook link -- register your own shortcode for real profile links |
+| `[mawiblah_newest_articles_title]`, `[mawiblah_newest_articles_paragraph]` | The heading and intro line above the newest articles (translated) |
+| `[mawiblah_newest_articles count="3"]` | `<li>` items for the newest posts, each link carrying the campaign's tracking parameters (`count` defaults to 5) |
+| `[mawiblah_end_title]`, `[mawiblah_end_content]` | The sign-off heading and paragraph (translated) |
 | `[mawiblah_subscribe_form]` | The subscription form |
+| `[mawiblah_new_posts_since_last_sent]` | A send condition, not letter content -- see [Send Condition Shortcodes](#send-condition-shortcodes) |
 
 `[mawiblah_title]` and `[mawiblah_content]` know which campaign is being rendered, so they work in
 an email template even though it is rendered outside the WordPress loop. Outside a campaign send
@@ -520,6 +530,22 @@ failed test e-mail is logged as an error and not counted against the address.
 
 The campaign need not be test-approved for a test run; the real send still requires it.
 
+### Send test e-mail
+
+The **Send test e-mail** box on a schedule's edit screen sends the next send's letter to one address,
+now: the address field starts as the site admin's (`admin_email`). `Scheduler::sendTestEmail($scheduler,
+$email)` picks the letter -- for an active schedule with `next_send` ahead, the occurrence's run campaign
+from `prepareRunCampaign()` (made now if the test run has not made it, then used by the test run and the
+real send), so the "Next send only" changes are in it; otherwise the schedule's campaign as it stands --
+and `CronSend::sendTestEmail($campaignId, $email)` sends it with `[Test]` before the subject.
+
+It changes nothing: no counters, no `campaignStarted`/`backgroundStarted`, the campaign's `status` is put
+back after `lockTemplate()`, nothing is added to `run_history`, and the address is marked as sent under
+neither key, so the scheduled test run and the real send treat it as before. An address that belongs to a
+subscriber is filled in as that subscriber (their hash, unsubscribe headers); any other gets a stand-in with
+`subscriberHash` `test`. Refused, with the reason on the screen, for an invalid address or while e-mail
+sending is off. Each attempt is logged under `scheduler`.
+
 
 ### Do-not-disturb override
 
@@ -612,7 +638,14 @@ A setting is stored under its field id (`_mawiblah-<id>`), never under its tab, 
 between tabs keeps its saved value.
 
 ### Sending
-Control the minimum time between emails sent to the same subscriber to avoid overwhelming them.
+
+| Setting | Option | Default | Purpose |
+|---|---|---|---|
+| Don't Disturb Threshold | `dont-disturb-threshold` | `2592000` (30 days) | Minimum seconds before the same subscriber is e-mailed again |
+| Time between emails | `time-between-emails` | `1` | Seconds between two e-mails of a browser-driven send |
+| Email sending | `dont-send-emails` | -- | `send-emails` sends; anything else runs every step without sending (`Settings::sendEmails()`) |
+| Subscribers per cron batch | `background-batch-size` | `100` | Subscribers one background batch handles |
+| Scheduler check interval | `scheduler-interval` | `3600` | How often `mawiblah_scheduler_check` runs, 1 minute to 1 day |
 
 The **Don't Disturb Threshold** set here is the site-wide default. An individual schedule can
 override it — see [Scheduler](#scheduler) — in which case the override applies only to the sends
@@ -624,7 +657,15 @@ that schedule starts.
 ### Logging
 - Enable debugging with IP restrictions
 - Skip actual email sending for testing (on the **Sending** tab)
-- **File logging** — when enabled (`enable-db-log` option value, kept for backwards compatibility), log entries are written to daily files at `{uploads}/mawiblah/logs-{random}/mawiblah-YYYY-MM-DD.log`. Each entry is a single line: `[timestamp] [action] message | {json context}`. Use the **Logs** page to view file list and clear all logs. Files can also be read directly via SSH or the hosting file manager.
+- **File logging** — when enabled (option value `enable-file-log`; the legacy `enable-db-log` still counts), log entries are written to daily files at `{uploads}/mawiblah/logs-{random}/mawiblah-YYYY-MM-DD.log`. Each entry is a single line: `[timestamp] [action] message | {json context}`. Use the **Logs** page to view file list and clear all logs. Files can also be read directly via SSH or the hosting file manager.
+
+- **Slack webhook URL** and **Send to Slack** (`logs_slack_webhook`, `logs_slack_level`: `errors` or `all`) — log entries posted to a Slack incoming webhook, errors even with file logging off. The button beside the field sends a test message.
+
+### Open Tracking
+- **Enable open tracking** (`open-tracking-enabled`: `disabled` / `enabled`) — adds a 1×1 pixel
+  (`GET /wp-json/mawiblah/v1/open`) to real sends and records unique opens per subscriber per
+  campaign. `Settings::openTrackingEnabled()`. From 1.0.40 to 1.1.12 the field offered the reCAPTCHA
+  choices by mistake and could not be switched on; 1.1.13 restores Disabled / Enabled.
 
 ### Click Timing
 Campaign click times are logged to analyze when subscribers are most active, helping optimize send times.
@@ -681,7 +722,7 @@ Shows which specific links in the campaign received the most clicks.
 ```
 
 - `audiences` — comma-separated `audienceHash` values (plural, matches campaign field naming). Omit to subscribe without audience assignment.
-- Audience hashes are visible in the admin under **Mawiblah → Settings → reCAPTCHA** or via `Subscribers::getAllAudiences()`.
+- The admin does not list audience hashes. The block's settings panel lists the audiences by name and stores their hashes for you; from code, `Subscribers::getAllAudiences()` returns each audience with its `audienceHash`.
 
 ### Gutenberg Block
 
@@ -710,17 +751,31 @@ Block name: `mawiblah/subscription-form`. Add via the block inserter under **Wid
 - `mawiblah-subscribe-form--loading` — while fetch is in flight
 - `mawiblah-subscribe-form--submitted` — after success (theme can hide the form with `.mawiblah-subscribe-form--submitted .mawiblah-subscribe-form__form { display: none }`)
 
-### Settings — reCAPTCHA v3
+### Settings — reCAPTCHA
 
 | Option key | Type | Purpose |
 |---|---|---|
-| `mawiblah-recaptcha-enabled` | select (`enabled`/`disabled`) | Toggle reCAPTCHA v3 |
+| `mawiblah-recaptcha-enabled` | select (`disabled` / `v2` / `v3`) | `v2` is the "I am not a robot" checkbox, `v3` is invisible and passes from a score of 0.5. The stored `enabled` of older versions reads as `v3` |
 | `mawiblah-recaptcha-site-key` | text | Google site key (public) |
 | `mawiblah-recaptcha-secret-key` | text | Google secret key (private) |
 
-PHP getters: `Settings::recaptchaEnabled()`, `Settings::recaptchaSiteKey()`, `Settings::recaptchaSecretKey()`
+The key pair has to be of the version chosen. PHP getters: `Settings::recaptchaVersion()`,
+`Settings::recaptchaEnabled()`, `Settings::recaptchaReady()` (a version and both keys),
+`Settings::recaptchaSiteKey()`, `Settings::recaptchaSecretKey()`.
 
 ### REST Endpoints
+
+All routes are under `/wp-json/mawiblah/v1` and registered in `Init::setup_api_routes()`.
+
+| Route | Method | Access | Purpose |
+|---|---|---|---|
+| `/subscribe` | POST | public | The subscription form (below) |
+| `/unsubscribe` | GET, POST | public | Unsubscribe link and RFC 8058 one-click (below) |
+| `/open` | GET | public | Open-tracking pixel: `subscriber`, `campaign` hashes; records a unique open when open tracking is on and always answers a 1×1 GIF |
+| `/send-email` | POST | `edit_others_posts` | One e-mail of a browser-driven send: `campaignPostId`, `subscriberId`, `email`, `lastItem` |
+| `/background-progress` | GET | `edit_others_posts` | Counters of a background send for the progress screen: `campaignPostId` |
+| `/get-html-template` | POST | `edit_others_posts` | The template loopback `Templates::copyTemplate()` uses to render a letter in the campaign's language |
+| `/test` | GET | `edit_others_posts` | Answers `{"status":"ok"}`; a connectivity check |
 
 `POST /wp-json/mawiblah/v1/subscribe` — public, no authentication required.
 
@@ -729,6 +784,7 @@ PHP getters: `Settings::recaptchaEnabled()`, `Settings::recaptchaSiteKey()`, `Se
 {
   "email": "user@example.com",
   "audienceHashes": ["hash1", "hash2"],
+  "audienceSignature": "…",
   "honeypot": "",
   "recaptchaToken": "..."
 }
@@ -741,6 +797,11 @@ PHP getters: `Settings::recaptchaEnabled()`, `Settings::recaptchaSiteKey()`, `Se
 { "status": "error", "message": "Invalid email address." }
 { "status": "error", "message": "Verification failed. Please try again." }
 ```
+
+`audienceSignature` is the HMAC the rendered form carries for its audience list
+(`SubscriptionForm::audienceSignature()`); a list without a matching signature is refused with
+"Verification failed", so a request cannot add itself to audiences the form did not offer. Code that
+subscribes from PHP calls `mawiblah_subscribe()` / `SubscriptionForm::subscribeByEmail()` instead.
 
 `GET|POST /wp-json/mawiblah/v1/unsubscribe` — public, no authentication required. Only `GET` and `POST` are accepted; other verbs return `405`.
 
@@ -759,6 +820,16 @@ These parameters are automatically included in the `List-Unsubscribe` header att
 ### Audience Hash
 
 Each audience (taxonomy term) has a stable `audienceHash` — an MD5 of its `term_id`, stored as term meta. Generated lazily on first access via `Subscribers::appendAudienceMeta()`. Use `Subscribers::getAudienceByHash(string $hash)` to resolve a hash back to an audience object.
+
+## Developer Hooks
+
+| Hook | Type | Arguments | When |
+|---|---|---|---|
+| `mawiblah_subscribed` | action | `string $email, array $audienceHashes, object $subscriber` | After every successful subscription: the form, `mawiblah_subscribe()` or `SubscriptionForm::subscribeByEmail()` |
+| `mawiblah_campaign_finished` | action | `int $campaignPostId` | When a campaign's send is over, however it was started (`Campaigns::campaignFinish()`). The scheduler closes its run history entry here |
+| `mawiblah_recaptcha_pre_verify` | filter | `?bool $verified, string $token` | Before the subscription form's captcha is checked with Google: return `true`/`false` to decide, `null` to proceed. Used by the self-tests |
+| `mawiblah_bounce_mailbox` | filter | `array $config` | The IMAP connection settings (`host`, `port`, `encryption`, `username`, `password`, `folder`) |
+| `mawiblah_bounce_folder` | filter | `null` | Return an `ImapEngine` `FolderInterface` to read bounces from it instead of connecting. Used by the tests |
 
 ## API Functions
 
@@ -853,14 +924,17 @@ Leave the field blank to always send, regardless of conditions.
 
 ### Built-in example: `mawiblah_new_posts_since_last_sent`
 
-Returns `"yes"` when at least one `post` has been published since the campaign's last `campaignFinished` timestamp, otherwise returns `""`. Ideal for digest newsletters that should only go out when there is fresh content.
+Returns `"yes"` when at least one `post` has been published since the campaign's last send, otherwise `""`. Ideal for digest newsletters that should only go out when there is fresh content.
+
+- The last send is `Campaigns::lastFinished()`: the newest `campaignFinished` of the campaign and of the run campaigns its schedules sent. With no send yet it returns `"yes"`, so the first occurrence goes out.
+- `lang="lv"` counts only posts in that WPML language; left out, empty or `all`, every new post counts. The scheduler adds the campaign's own language when WPML knows it.
 
 ```php
 // Example: in a scheduler entry for campaign ID 42
 // Send Condition Shortcode field value: mawiblah_new_posts_since_last_sent
 //
 // SchedulerCron will call:
-//   do_shortcode("[mawiblah_new_posts_since_last_sent campaign_id='42']")
+//   do_shortcode("[mawiblah_new_posts_since_last_sent campaign_id='42' lang='lv']")
 // → "yes"  if new posts exist  → send proceeds
 // → ""     if no new posts     → send is skipped and logged
 ```

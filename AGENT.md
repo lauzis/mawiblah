@@ -7,14 +7,26 @@ MAWIBLAH is a WordPress plugin that provides Mailchimp-like functionality for se
 
 ### Core Classes (`/classes/`)
 - **Actions.php** - Handles WordPress actions and admin dashboard widget registration
+- **Bounces.php** - Bounced e-mails: each check reads the bounce mailbox from where the last one
+  stopped, records a pending bounce per delivery report, and applies it to the subscriber once
+  decided. **BounceMailbox.php** is all IMAP access (filters `mawiblah_bounce_mailbox`,
+  `mawiblah_bounce_folder`), **BounceImapConnection.php** expunges only the messages it names,
+  **BounceParser.php** reads an RFC 3464 delivery status out of a raw message
 - **Campaigns.php** - Campaign management and statistics
 - **GravityForms.php** - Integration with Gravity Forms for subscriber collection
 - **Helpers.php** - Utility functions and URL generators
 - **Init.php** - Plugin initialization
-- **Logs.php** - File-based action logging. Writes daily log files to `{uploads}/gae-logs/mawiblah-YYYY-MM-DD.log`. Public API: `addLog()`, `clearLogs()`, `getLogCount()`, `getLogFiles()`. Enabled when `mawiblah-debug` option equals `enable-db-log`.
+- **Import.php** - CSV subscriber import: parsing, preview, row processing
+- **Logs.php** - File-based action logging through the shared `lauzis/wp-plugin-packages` logger. Writes daily log files to `{uploads}/mawiblah/logs-{random}/mawiblah-YYYY-MM-DD.log` (`MAWIBLAH_LOG_PATH`; moved from `{uploads}/gae-logs/` in 1.0.55). Public API: `addLog()`, `addError()`, `clearLogs()`, `getLogCount()`, `getLogFiles()`. Enabled when `mawiblah-debug` is `enable-file-log` (or the legacy `enable-db-log`); errors go to Slack when a webhook is set, even with file logging off.
+- **Migrations.php** - Versioned data migrations, run on every request against `mawiblah_db_version`
 - **Renderer.php** - Template rendering
-- **RestRoutes.php** - REST API endpoint for sending individual campaign emails (`/send-email`)
-- **Settings.php** - Plugin settings management; includes `recaptchaReady()` for safe reCAPTCHA gate
+- **RestRoutes.php** - REST callbacks: `/send-email` (one e-mail of a browser-driven send), `/background-progress`, `/get-html-template` (the template loopback), `/open` (tracking pixel), `/test`. Routes are registered in `Init::setup_api_routes()`
+- **Secrets.php** - Keeps a setting encrypted at rest with a key from the wp-config.php salts (the bounce mailbox password)
+- **Settings.php** - Plugin settings management; includes `recaptchaReady()` for safe reCAPTCHA gate.
+  Fields come from `config/settings.json`; a select only offers the values listed there, and a stored
+  value not among them reads back as the default -- keep a getter's comparison and the field's options
+  in step (`SettingsSchemaTest`)
+- **SetupNotice.php** - The admin notice listing what is still to set up, through the shared package; dismissed per user and version
 - **ShortCodes.php** - WordPress shortcode handlers including `[mawiblah_subscribe_form]` and the built-in send-condition shortcode `[mawiblah_new_posts_since_last_sent campaign_id="N"]`
 - **Subscribers.php** - Subscriber management, audience taxonomy, audience hash generation
 - **SubscriptionForm.php** - Subscription form rendering, REST `/subscribe` endpoint, re-subscribe flow, programmatic `subscribeByEmail()`
@@ -77,6 +89,11 @@ MAWIBLAH is a WordPress plugin that provides Mailchimp-like functionality for se
   e-mail is logged, not passed to `sentEmailFailed()`, which writes the real-send key.
   Recorded with `Scheduler::recordTestRun()` (`test` => true, `test_for`); `finishRun()`
   closes the newest *non-test* entry
+- **Send test e-mail** (1.1.13) - the box on the schedule edit screen (`scheduler-send-test`
+  action) calls `Scheduler::sendTestEmail()`: the next occurrence's run campaign
+  (`prepareRunCampaign()`) for an active schedule with a send ahead, else the source campaign,
+  sent by `CronSend::sendTestEmail()` to one address. Changes nothing: status restored after
+  `lockTemplate()`, no history entry, no sent key, no `lastInteraction`
 - **Stalled background sends** - each batch queues the next through one WP-Cron
   event, and a concurrent cron run writing back an older copy of the `cron` option
   can erase it (1.1.6). `CronSend` stamps `backgroundLastActivity` while it works;
@@ -116,9 +133,6 @@ MAWIBLAH is a WordPress plugin that provides Mailchimp-like functionality for se
   unreplaced by its marker name
 - **Unsubscribe.php** - Unsubscribe confirmation flow + RFC 8058 one-click REST endpoint (`/unsubscribe`)
 - **Visits.php** - Click tracking for campaigns
-
-### Admin Interface (`/admin/`)
-- **dashboard.php** - WordPress admin dashboard widget (functionality moved to Actions.php)
 
 ### Templates (`/templates/`)
 - Campaign management templates
@@ -229,7 +243,7 @@ Email sending is handled via REST API endpoint `/wp-json/mawiblah/v1/send-email`
 ### Dashboard Widget
 The plugin adds a WordPress admin dashboard widget showing:
 - Campaign statistics
-- Email subscription stats from Gravity Forms
+- Activity rating (clicks against send days)
 - Visual graphs for monthly and yearly trends
 
 Widget is registered in `Actions::init()` via:
@@ -321,6 +335,11 @@ PHPUnit **9.x** — WordPress's own `WP_UnitTestCase` calls
 `PHPUnit\Util\Test::parseTestMethodAnnotations()`, which PHPUnit 10 removed — plus
 `yoast/phpunit-polyfills`, which the WP test bootstrap requires and does not ship. Both are
 pinned in `require-dev`; do not raise PHPUnit past `^9.6` without checking wp-phpunit first.
+It reads the database settings from the file `WP_PHPUNIT__TESTS_CONFIG` names (`ABSPATH`, `DB_*`,
+`WP_TESTS_DOMAIN`, `WP_TESTS_EMAIL`, `WP_TESTS_TITLE`, `WP_PHP_BINARY`, `$table_prefix`); the
+installer drops and recreates only the tables with that prefix.
+
+`npm test` runs `tests/js/subscription-form.test.js` (Jest, jsdom) against the subscription form script.
 
 | File | Covers |
 |---|---|
@@ -330,8 +349,13 @@ pinned in `require-dev`; do not raise PHPUnit past `^9.6` without checking wp-ph
 | `tests/Integration/StalledSendTest.php` | A send whose next batch was lost is resumed and finishes without sending anyone twice; a busy, queued, finished or day-old send is left alone; the scheduler check runs the resume |
 | `tests/Integration/SchedulerDontDisturbTest.php` | Per-schedule do-not-disturb override: written for the run, honoured by `CronSend`, removed when the send finishes |
 | `tests/Integration/TestModeDontDisturbTest.php` | A tester in test mode is sent the test e-mail inside the do-not-disturb threshold, and told so; a non-tester in test mode and a tester in the real send are still skipped |
-| `tests/Integration/SchedulerTestRunTest.php` | Scheduled test run: sent to testers only, `[Test]` subject, once per occurrence, at the lead time, leaves counters/send state/last interaction alone, recorded in history; `finishRun()` closes the real run under a test entry |
+| `tests/Integration/SchedulerTestRunTest.php` | Scheduled test run: sent to testers only, `[Test]` subject, once per occurrence, at the lead time, leaves counters/send state/last interaction alone, recorded in history; `finishRun()` closes the real run under a test entry; "Send test e-mail" sends the next letter to one address and changes nothing |
 | `tests/Integration/SendConditionTest.php` | Send condition field holds a name only: the name rule, the scheduler with a whole shortcode stored, an unregistered condition, save validation and its notices |
+| `tests/Integration/BounceParserTest.php` | Delivery status reports read from synthetic Microsoft 365 and Postfix fixtures; out-of-office and other non-reports ignored |
+| `tests/Integration/BouncesTest.php` | Bounces against imapengine's fake mailbox: the real parser, table and subscriber changes |
+| `tests/Integration/LogDirectoryTest.php` | Logs go to the tokened directory under `{uploads}/mawiblah`; the upgrade moves only Mawiblah's logs out of `gae-logs` and merges a day already logged |
+| `tests/Integration/SettingsSchemaTest.php` | Settings fields offer the values their getters read (open tracking can be switched on) |
+| `tests/Integration/TemplateCampaignContextTest.php` | The campaign is held while a template's shortcodes run, so no no-campaign fallback is baked into the letter |
 | `tests/Integration/SubscriberTest.php` | Subscriber CRUD, hashes, audience shape |
 | `tests/Integration/SubscriptionFormTest.php` | Subscription form REST endpoint |
 | `tests/Integration/ClickTrackingTest.php` | Click tracking counters |
@@ -373,11 +397,10 @@ Run through this checklist whenever a version-worthy change is complete (new fea
 - Built for specific project needs
 - Not designed for universal compatibility
 - Budget-friendly alternative to Mailchimp
-- Requires PHP 7.4+ and WordPress 5.0+
+- Requires PHP 8.2+ (since 1.1.0, for the IMAP client) and WordPress 5.0+
 
 ## Future Considerations
 - Potential for making it more universal
 - Could add automation features
-- Open tracking (currently not implemented)
 - Batch sending optimization
 - Advanced segmentation

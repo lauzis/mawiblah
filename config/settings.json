@@ -216,9 +216,8 @@
           "type": "select",
           "title": "Enable open tracking",
           "options": {
-            "disabled": "Disabled — honeypot only",
-            "v2": "v2 — the \"I am not a robot\" checkbox",
-            "v3": "v3 — invisible, scores the visit"
+            "disabled": "Disabled",
+            "enabled": "Enabled"
           },
           "default_value": "disabled"
         }

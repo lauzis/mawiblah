@@ -2,6 +2,8 @@
 
 namespace Mawiblah;
 
+use Lauzis\WpPackages\I18n\Language;
+
 class Campaigns
 {
     const STAT_SENT = 'sent';
@@ -474,20 +476,15 @@ class Campaigns
     }
 
     /**
-     * The campaign's language as WPML has it ("lv"), or '' when WPML is not there or
-     * does not know the campaign.
+     * The campaign's language as the translation plugin has it ("lv"), or '' when
+     * there is none (WPML, Polylang or neither) or it does not know the campaign.
      *
      * @param int $campaignPostId Campaign post ID.
      * @return string
      */
     public static function language(int $campaignPostId): string
     {
-        $lang = apply_filters('wpml_element_language_code', null, [
-            'element_id'   => $campaignPostId,
-            'element_type' => self::postType(),
-        ]);
-
-        return is_string($lang) ? sanitize_key($lang) : '';
+        return sanitize_key(Language::for_post($campaignPostId, false));
     }
 
     /**

@@ -12,7 +12,7 @@
   "require": {
     "php": ">=8.2",
     "htmlburger/carbon-fields": "^3.6",
-    "lauzis/wp-plugin-packages": "^1.16",
+    "lauzis/wp-plugin-packages": "^1.17",
     "directorytree/imapengine": "^1.25"
   },
   "require-dev": {
@@ -26,7 +26,14 @@
     }
   },
   "scripts": {
-    "test": "phpunit"
+    "test": [
+      "@putenv LANG_BACKEND=none",
+      "phpunit",
+      "@putenv LANG_BACKEND=wpml",
+      "phpunit",
+      "@putenv LANG_BACKEND=polylang",
+      "phpunit"
+    ]
   },
   "config": {
     "platform": {

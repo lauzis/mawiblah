@@ -72,6 +72,16 @@ The initial version was built by hand. From version 1.0.9 onward, most changes h
 
 ## Change log
 
+### --- 1.1.14 ---
+- **Change:** works the same with Polylang as with WPML. `Campaigns::language()` and the
+  `mawiblah_new_posts_since_last_sent` condition ask the shared `Lauzis\WpPackages\I18n\Language`
+  (wp-plugin-packages 1.17) instead of WPML's `wpml_element_language_code`, and the condition's post
+  query passes `'lang' => ''`, so Polylang does not narrow it to the request's language
+  (`suppress_filters` stops WPML's filter but not Polylang's).
+- **Tests:** `composer test` runs the suite three times (`LANG_BACKEND=none|wpml|polylang`), with
+  the package's fake WPML or fake Polylang loaded before the plugin. New `LanguageTest`: the
+  campaign's language, and only a new post in that language counting. 149 green with each.
+
 ### --- 1.1.13 ---
 - **New:** a **Send test e-mail** box on a schedule's edit screen. It sends the next send's letter --
   the occurrence's run campaign, with the schedule's "Next send only" changes -- to one address,

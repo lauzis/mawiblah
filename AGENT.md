@@ -339,6 +339,11 @@ It reads the database settings from the file `WP_PHPUNIT__TESTS_CONFIG` names (`
 `WP_TESTS_DOMAIN`, `WP_TESTS_EMAIL`, `WP_TESTS_TITLE`, `WP_PHP_BINARY`, `$table_prefix`); the
 installer drops and recreates only the tables with that prefix.
 
+It runs three times, once per translation plugin (`LANG_BACKEND=none`, `wpml`, `polylang`): the
+bootstrap loads the shared package's fake WPML or fake Polylang (`vendor/lauzis/wp-plugin-packages/testing/`)
+before the plugin. Code asks `Lauzis\WpPackages\I18n\Language` for languages, never WPML or Polylang
+directly, so the suite passes the same with each.
+
 `npm test` runs `tests/js/subscription-form.test.js` (Jest, jsdom) against the subscription form script.
 
 | File | Covers |
@@ -358,6 +363,7 @@ installer drops and recreates only the tables with that prefix.
 | `tests/Integration/TemplateCampaignContextTest.php` | The campaign is held while a template's shortcodes run, so no no-campaign fallback is baked into the letter |
 | `tests/Integration/SubscriberTest.php` | Subscriber CRUD, hashes, audience shape |
 | `tests/Integration/SubscriptionFormTest.php` | Subscription form REST endpoint |
+| `tests/Integration/LanguageTest.php` | A campaign's language and the new-posts send condition per language, with WPML, Polylang or neither |
 | `tests/Integration/ClickTrackingTest.php` | Click tracking counters |
 
 `Templates::getTemplateByNameViaRest()` posts to the site's own REST route, which has no HTTP

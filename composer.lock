@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "361975ebcfe095d4c20ea0e19ae81def",
+    "content-hash": "ec3c5206b22dbca707f43da0ca9077c6",
     "packages": [
         {
             "name": "carbonphp/carbon-doctrine-types",
@@ -808,16 +808,16 @@
         },
         {
             "name": "lauzis/wp-plugin-packages",
-            "version": "v1.16.0",
+            "version": "v1.17.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/lauzis/wp-plugin-packages.git",
-                "reference": "8af2c55da095fdb844daf7bff7223e566593e1dd"
+                "reference": "07acdd65c9d21c3b5fd05dc9efd816352b2e5bec"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/lauzis/wp-plugin-packages/zipball/8af2c55da095fdb844daf7bff7223e566593e1dd",
-                "reference": "8af2c55da095fdb844daf7bff7223e566593e1dd",
+                "url": "https://api.github.com/repos/lauzis/wp-plugin-packages/zipball/07acdd65c9d21c3b5fd05dc9efd816352b2e5bec",
+                "reference": "07acdd65c9d21c3b5fd05dc9efd816352b2e5bec",
                 "shasum": ""
             },
             "require": {
@@ -826,7 +826,13 @@
             "type": "library",
             "scripts": {
                 "test": [
-                    "php tests/run.php"
+                    "php tests/run.php",
+                    "@putenv LANG_BACKEND=none",
+                    "php tests/language.php",
+                    "@putenv LANG_BACKEND=wpml",
+                    "php tests/language.php",
+                    "@putenv LANG_BACKEND=polylang",
+                    "php tests/language.php"
                 ]
             },
             "license": [
@@ -834,10 +840,10 @@
             ],
             "description": "Shared components for the lauzis WordPress plugins: file logging, admin notices and toasts, behind a single version gate.",
             "support": {
-                "source": "https://github.com/lauzis/wp-plugin-packages/tree/v1.16.0",
+                "source": "https://github.com/lauzis/wp-plugin-packages/tree/v1.17.0",
                 "issues": "https://github.com/lauzis/wp-plugin-packages/issues"
             },
-            "time": "2026-08-18T18:08:42+00:00"
+            "time": "2026-12-07T19:59:29+00:00"
         },
         {
             "name": "nesbot/carbon",
@@ -4655,7 +4661,7 @@
     "prefer-stable": false,
     "prefer-lowest": false,
     "platform": {
-        "php": ">=8.0"
+        "php": ">=8.2"
     },
     "platform-dev": {},
     "platform-overrides": {

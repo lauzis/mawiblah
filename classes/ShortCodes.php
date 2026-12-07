@@ -2,6 +2,8 @@
 
 namespace Mawiblah;
 
+use Lauzis\WpPackages\I18n\Language;
+
 class ShortCodes
 {
     /** Campaign being rendered, set for the duration of a template's shortcode pass. */
@@ -238,9 +240,11 @@ class ShortCodes
             $lang = '';
         }
 
-        // All languages here (get_posts() suppresses WPML's filter); the language is
-        // compared per post below, which does not depend on the request's language.
+        // All languages here (get_posts() suppresses WPML's filter; Polylang's is
+        // turned off by an empty 'lang'); the language is compared per post below,
+        // which does not depend on the request's language.
         $postIds = get_posts([
+            'lang'             => '',
             'post_type'        => 'post',
             'post_status'      => 'publish',
             'posts_per_page'   => $lang === '' ? 1 : 200,
@@ -254,7 +258,7 @@ class ShortCodes
                 return 'yes';
             }
 
-            $postLang = apply_filters('wpml_element_language_code', null, ['element_id' => (int) $postId, 'element_type' => 'post']);
+            $postLang = Language::for_post((int) $postId, false);
             if (!$postLang || $postLang === $lang) {
                 return 'yes';
             }

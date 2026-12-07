@@ -3,7 +3,7 @@ Contributors: lauzis
 Tags: email, newsletter, marketing, mailchimp alternative, subscribers
 Requires at least: 5.0
 Tested up to: 6.9
-Stable tag: 1.1.13
+Stable tag: 1.1.14
 Requires PHP: 8.2
 License: GPLv3
 License URI: http://www.gnu.org/licenses/gpl.html
@@ -71,6 +71,10 @@ Technically yes, but it is not recommended. The plugin sends emails individually
 8. MVP version
 
 == Changelog ==
+
+= 1.1.14 =
+*   Change: a campaign's language and the "new posts since last sent" condition work the same with Polylang as with WPML (and with neither): the language is asked of the shared Language class (wp-plugin-packages 1.17), and the condition's post query asks Polylang for every language too.
+*   Tests: composer test runs the suite with a fake WPML, a fake Polylang and neither; new LanguageTest.
 
 = 1.1.13 =
 *   New: "Send test e-mail" on a schedule's edit screen sends the next send's letter, with its "Next send only" changes, to any one address (the site admin's by default). Nothing about the schedule, the campaign or the address's real send changes.

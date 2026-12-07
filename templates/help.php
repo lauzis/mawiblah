@@ -79,9 +79,7 @@
 
             <div class="notice notice-info inline" style="margin:12px 0 0;">
                 <p>
-                    <?php esc_html_e('Audience hashes can be found in', 'mawiblah'); ?>
-                    <strong><?php esc_html_e('Subscribers → Audiences', 'mawiblah'); ?></strong>
-                    — <?php esc_html_e('each term shows its hash in the term meta.', 'mawiblah'); ?>
+                    <?php esc_html_e('The admin does not list audience hashes. The Gutenberg block lists audiences by name and stores their hashes for you; in PHP, Subscribers::getAllAudiences() returns every audience with its audienceHash.', 'mawiblah'); ?>
                 </p>
             </div>
 
@@ -197,6 +195,22 @@ if ( $result['status'] === 'ok' ) {
     // $audienceHashes — array of audience hashes that were requested
     // $subscriber     — the subscriber object (has ->id, ->subscriberHash, etc.)
 }, 10, 3 );</code></pre>
+
+            <h3><?php esc_html_e('Other hooks', 'mawiblah'); ?></h3>
+            <table class="wp-list-table widefat fixed striped" style="max-width:900px;">
+                <thead>
+                    <tr>
+                        <th style="width:35%"><?php esc_html_e('Hook', 'mawiblah'); ?></th>
+                        <th><?php esc_html_e('What it is for', 'mawiblah'); ?></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr><td><code>mawiblah_campaign_finished</code> <?php esc_html_e('(action)', 'mawiblah'); ?></td><td><?php esc_html_e('Fires with the campaign ID when a campaign\'s send is over, however it was started.', 'mawiblah'); ?></td></tr>
+                    <tr><td><code>mawiblah_recaptcha_pre_verify</code> <?php esc_html_e('(filter)', 'mawiblah'); ?></td><td><?php esc_html_e('Return true or false to decide the subscription form\'s captcha without asking Google; null lets it proceed.', 'mawiblah'); ?></td></tr>
+                    <tr><td><code>mawiblah_bounce_mailbox</code> <?php esc_html_e('(filter)', 'mawiblah'); ?></td><td><?php esc_html_e('The bounce mailbox connection settings: host, port, encryption, username, password, folder.', 'mawiblah'); ?></td></tr>
+                    <tr><td><code>mawiblah_bounce_folder</code> <?php esc_html_e('(filter)', 'mawiblah'); ?></td><td><?php esc_html_e('Return an IMAP folder object to read bounces from it instead of connecting (used by tests).', 'mawiblah'); ?></td></tr>
+                </tbody>
+            </table>
         </div>
     </div>
 
@@ -258,8 +272,10 @@ if ( $result['status'] === 'ok' ) {
                     <tr><td><code>[mawiblah_unsubscribe]</code></td><td><?php esc_html_e('The unsubscribe link for the recipient', 'mawiblah'); ?></td></tr>
                     <tr><td><code>[mawiblah_logo_src]</code>, <code>[mawiblah_logo_alt]</code></td><td><?php esc_html_e('Site logo image and alt text', 'mawiblah'); ?></td></tr>
                     <tr><td><code>[mawiblah_website_url]</code></td><td><?php esc_html_e('Site URL', 'mawiblah'); ?></td></tr>
-                    <tr><td><code>[mawiblah_social_profiles]</code></td><td><?php esc_html_e('Social profile links from Settings', 'mawiblah'); ?></td></tr>
-                    <tr><td><code>[mawiblah_newest_articles count="3"]</code></td><td><?php esc_html_e('A list of the newest posts', 'mawiblah'); ?></td></tr>
+                    <tr><td><code>[mawiblah_social_profiles]</code></td><td><?php esc_html_e('A fixed Facebook link. For your own profiles, register a shortcode of your own and use it instead.', 'mawiblah'); ?></td></tr>
+                    <tr><td><code>[mawiblah_newest_articles_title]</code>, <code>[mawiblah_newest_articles_paragraph]</code></td><td><?php esc_html_e('The heading and intro line above the newest articles', 'mawiblah'); ?></td></tr>
+                    <tr><td><code>[mawiblah_newest_articles count="3"]</code></td><td><?php esc_html_e('The newest posts as list items, each link tracked for the campaign (count defaults to 5)', 'mawiblah'); ?></td></tr>
+                    <tr><td><code>[mawiblah_end_title]</code>, <code>[mawiblah_end_content]</code></td><td><?php esc_html_e('The sign-off heading and paragraph', 'mawiblah'); ?></td></tr>
                 </tbody>
             </table>
             <div class="notice notice-warning inline" style="margin:12px 0 0;">
@@ -403,18 +419,26 @@ if ( $result['status'] === 'ok' ) {
                 </thead>
                 <tbody>
                     <tr>
-                        <td><?php esc_html_e('Debug mode', 'mawiblah'); ?></td>
-                        <td><?php esc_html_e('Disabled by default. Set to "Enable DB log" to activate file-based logging — entries are written to daily files at {uploads}/mawiblah/logs-{random}/mawiblah-YYYY-MM-DD.log. Use the Actions page to view and clear log files.', 'mawiblah'); ?></td>
+                        <td><?php esc_html_e('File logging', 'mawiblah'); ?></td>
+                        <td><?php esc_html_e('Disabled by default. Set to "Enable - file log" to write daily files at {uploads}/mawiblah/logs-{random}/mawiblah-YYYY-MM-DD.log. Use the Logs page to view and clear them.', 'mawiblah'); ?></td>
                     </tr>
                     <tr>
                         <td><?php esc_html_e('Restrict output by IP', 'mawiblah'); ?></td>
                         <td><?php esc_html_e('Comma-separated IP addresses. When set, debug output is shown only to visitors from those IPs — lets you debug on a live site without exposing output to other visitors.', 'mawiblah'); ?></td>
                     </tr>
+                    <tr>
+                        <td><?php esc_html_e('Slack webhook URL', 'mawiblah'); ?></td>
+                        <td><?php esc_html_e('An incoming webhook (https:// only). Log entries are posted to it — errors even with file logging off. "Send a test message" beside the field checks it.', 'mawiblah'); ?></td>
+                    </tr>
+                    <tr>
+                        <td><?php esc_html_e('Send to Slack', 'mawiblah'); ?></td>
+                        <td><?php esc_html_e('Errors only (default) or every log entry. Every entry is one request each and Slack allows about one a second: keep it on errors during a campaign send.', 'mawiblah'); ?></td>
+                    </tr>
                 </tbody>
             </table>
 
-            <h3 style="margin-top:24px;"><?php esc_html_e('reCAPTCHA v3', 'mawiblah'); ?></h3>
-            <p><?php esc_html_e('Optional Google reCAPTCHA v3 protection for the subscription form. When disabled, only the honeypot field is active.', 'mawiblah'); ?></p>
+            <h3 style="margin-top:24px;"><?php esc_html_e('reCAPTCHA', 'mawiblah'); ?></h3>
+            <p><?php esc_html_e('Optional Google reCAPTCHA protection for the subscription form, v2 or v3. When disabled, only the honeypot field is active.', 'mawiblah'); ?></p>
             <p><?php esc_html_e('To enable:', 'mawiblah'); ?></p>
             <ol style="padding-left:1.5em;">
                 <li>
@@ -428,7 +452,7 @@ if ( $result['status'] === 'ok' ) {
                     ?>
                 </li>
                 <li><?php esc_html_e('Copy the Site Key (public) and Secret Key (private) into the plugin settings.', 'mawiblah'); ?></li>
-                <li><?php esc_html_e('Set "Enable reCAPTCHA v3" to Enabled and save.', 'mawiblah'); ?></li>
+                <li><?php esc_html_e('Set "reCAPTCHA" to the version of your keys and save.', 'mawiblah'); ?></li>
             </ol>
             <table class="wp-list-table widefat fixed striped" style="max-width:800px;margin-top:12px;">
                 <thead>
@@ -439,8 +463,8 @@ if ( $result['status'] === 'ok' ) {
                 </thead>
                 <tbody>
                     <tr>
-                        <td><?php esc_html_e('Enable reCAPTCHA v3', 'mawiblah'); ?></td>
-                        <td><?php esc_html_e('Only activates when Enabled AND both keys are filled in. Submissions scoring below 0.5 are rejected.', 'mawiblah'); ?></td>
+                        <td><?php esc_html_e('reCAPTCHA', 'mawiblah'); ?></td>
+                        <td><?php esc_html_e('Disabled, v2 (the "I am not a robot" checkbox) or v3 (invisible, scores the visit). Only active when a version is chosen AND both keys are filled in. With v3, submissions scoring below 0.5 are rejected.', 'mawiblah'); ?></td>
                     </tr>
                     <tr>
                         <td><?php esc_html_e('Site Key (public)', 'mawiblah'); ?></td>
@@ -818,6 +842,11 @@ define('MAWIBLAH_BOUNCE_PASS', '…');</pre>
             </p>
             <p>
                 <?php esc_html_e('The test run does not change the campaign\'s counters or send state and does not restart the testers\' do-not-disturb window, so testers still receive the real send. Each test run is listed in the schedule\'s history, marked "Test run"; when it sent nothing — no testers in the audiences, or the send condition said no — the history says why.', 'mawiblah'); ?>
+            </p>
+
+            <h3 style="margin-top:24px;"><?php esc_html_e('Send test e-mail', 'mawiblah'); ?></h3>
+            <p>
+                <?php esc_html_e('The "Send test e-mail" box on a schedule\'s edit screen sends the next send\'s letter, with its "Next send only" changes, to one address right away. The address starts as the site admin\'s; change it to anyone. The subject starts with "[Test]". Save the schedule first: the letter is made from what is saved. Nothing about the schedule or the campaign changes, and the address still receives the real send if it is a subscriber. A paused or finished schedule has no next send, so the campaign is sent as it stands.', 'mawiblah'); ?>
             </p>
 
             <h3 style="margin-top:24px;"><?php esc_html_e('WP Cron events triggered by the Scheduler', 'mawiblah'); ?></h3>

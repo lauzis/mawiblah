@@ -337,6 +337,83 @@ class SchedulerTestRunTest extends WP_UnitTestCase
     }
 
     /** A weekly schedule whose next occurrence is $sendIn seconds away. */
+    public function testATestEmailSendsTheNextLetterToAnyAddressAndChangesNothing(): void
+    {
+        $nextSend = $this->schedule(true, 1, 3 * DAY_IN_SECONDS);
+        Scheduler::setNextOverrides($this->schedulerId, 'Only this time', '', '<p>A special paragraph.</p>');
+
+        $result = Scheduler::sendTestEmail(Scheduler::getById($this->schedulerId), 'editor@elsewhere.test');
+
+        $this->assertTrue($result['sent'], $result['reason']);
+        $this->assertSame($nextSend, $result['next_send']);
+        $this->assertCount(1, $this->sent, 'The test e-mail went to more than the one address.');
+        $this->assertSame('editor@elsewhere.test', $this->sent[0]['to']);
+        $this->assertSame('[Test] Only this time', $this->sent[0]['subject'], 'The test e-mail was not the next send\'s letter.');
+
+        $runId = (int) $result['campaign_id'];
+        $this->assertSame($runId, Scheduler::getById($this->schedulerId)->run_campaign_id);
+        $this->assertNotSame($this->campaignId, $runId);
+        $this->assertNotSame('sending-in-progress', get_post_meta($runId, 'status', true), 'The test e-mail left the campaign marked as sending.');
+        $this->assertEmpty(get_post_meta($runId, 'backgroundStarted', true));
+        $this->assertSame(42, (int) Campaigns::getCampaignById($this->campaignId)->emailsSend);
+        $this->assertSame([], Scheduler::getRuns($this->schedulerId), 'The test e-mail was recorded as a run.');
+
+        // The scheduled test run still goes out, to the testers, from the same copy.
+        // Moved within the test run's day, the copy moving with it as a saved schedule would not.
+        $soon = time() + HOUR_IN_SECONDS;
+        Scheduler::updateMeta($this->schedulerId, ['next_send' => $soon]);
+        update_post_meta($runId, Campaigns::RUN_FOR_META, $soon);
+        SchedulerCron::check();
+
+        $this->assertCount(2, $this->sent);
+        $this->assertSame('tester-run@mawiblah.test', $this->sent[1]['to']);
+        $this->assertSame($runId, (int) Scheduler::getRuns($this->schedulerId)[0]['campaign_id']);
+    }
+
+    public function testATestEmailToASubscriberIsAddressedToThem(): void
+    {
+        $this->schedule(true, 1, 3 * DAY_IN_SECONDS);
+
+        $result = Scheduler::sendTestEmail(Scheduler::getById($this->schedulerId), 'reader-run@mawiblah.test');
+
+        $this->assertTrue($result['sent'], $result['reason']);
+        $headers = implode("\n", (array) $this->sent[0]['headers']);
+        $this->assertStringContainsString('List-Unsubscribe:', $headers);
+        $this->assertStringContainsString(Subscribers::getSubscriberById($this->readerId)->subscriberHash, $headers);
+        $this->assertFalse(Subscribers::isEmailSent($this->readerId, $result['campaign_id'], false), 'The subscriber would now miss the real send.');
+        $this->assertEmpty(get_post_meta($this->readerId, 'lastInteraction', true), 'The test e-mail started the do-not-disturb window.');
+    }
+
+    public function testAScheduleWithNoSendAheadSendsTheCampaignItself(): void
+    {
+        $this->schedule(true, 1, 3 * DAY_IN_SECONDS);
+        Scheduler::updateMeta($this->schedulerId, ['status' => 'paused']);
+
+        $result = Scheduler::sendTestEmail(Scheduler::getById($this->schedulerId), 'editor@elsewhere.test');
+
+        $this->assertTrue($result['sent'], $result['reason']);
+        $this->assertSame(0, $result['next_send']);
+        $this->assertSame($this->campaignId, $result['campaign_id']);
+        $this->assertSame('[Test] Weekly digest', $this->sent[0]['subject']);
+        $this->assertSame([], $this->runCampaigns(), 'A paused schedule got a copy for a send that is not coming.');
+    }
+
+    public function testATestEmailIsRefusedWithTheReason(): void
+    {
+        $this->schedule(true, 1, 3 * DAY_IN_SECONDS);
+        $scheduler = Scheduler::getById($this->schedulerId);
+
+        $invalid = Scheduler::sendTestEmail($scheduler, 'not an address');
+        update_option('_mawiblah-dont-send-emails', 'dont-send-emails');
+        $switchedOff = Scheduler::sendTestEmail($scheduler, 'editor@elsewhere.test');
+
+        $this->assertSame([], $this->sent);
+        $this->assertFalse($invalid['sent']);
+        $this->assertStringContainsString('not valid', $invalid['reason']);
+        $this->assertFalse($switchedOff['sent']);
+        $this->assertStringContainsString('switched off', $switchedOff['reason']);
+    }
+
     private function schedule(bool $testRun, int $days, int $sendIn): int
     {
         $this->schedulerId = (int) Scheduler::add('PHPUnit Test Run Schedule', $this->campaignId, 'weekly', '09:00', 1, '', '', false, 0, $testRun, $days);

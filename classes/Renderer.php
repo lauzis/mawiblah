@@ -277,7 +277,7 @@ class Renderer
      * Renders the campaign scheduler admin page, dispatching based on the 'action' query parameter.
      *
      * Actions: list (default), create-scheduler, scheduler-edit, save-scheduler,
-     *          scheduler-delete, scheduler-pause, scheduler-activate.
+     *          scheduler-delete, scheduler-pause, scheduler-activate, scheduler-send-test.
      *
      * @param array|null $debug Optional debug data.
      */
@@ -294,6 +294,21 @@ class Renderer
                 if (isset($_GET['schedulerId'])) {
                     $schedulerId = (int) $_GET['schedulerId'];
                     $scheduler   = Scheduler::getById($schedulerId);
+                }
+                require MAWIBLAH_PLUGIN_DIR . '/templates/scheduler/edit.php';
+                break;
+
+            // The "Send test e-mail" box: the next letter to one address, then back
+            // to the same edit screen with what happened.
+            case 'scheduler-send-test':
+                $schedulerId = isset($_POST['schedulerId']) ? (int) $_POST['schedulerId'] : 0;
+                $scheduler   = $schedulerId ? Scheduler::getById($schedulerId) : null;
+                if ($scheduler && Helpers::canEdit()) {
+                    check_admin_referer('scheduler-send-test_' . $schedulerId);
+                    $testEmailAddress = sanitize_email(wp_unslash($_POST['test_email'] ?? ''));
+                    $testEmailResult  = Scheduler::sendTestEmail($scheduler, $testEmailAddress);
+                    // prepareRunCampaign() may have just made the run campaign.
+                    $scheduler = Scheduler::getById($schedulerId);
                 }
                 require MAWIBLAH_PLUGIN_DIR . '/templates/scheduler/edit.php';
                 break;

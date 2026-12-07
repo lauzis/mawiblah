@@ -352,7 +352,59 @@ $scheduledCampaign = $isEdit ? Campaigns::getCampaignById((int) $scheduler->camp
     $schedulerRuns = $isEdit ? \Mawiblah\Scheduler::getRuns((int) $scheduler->id) : [];
     ?>
 
-    <?php if ($isEdit): ?>
+    <?php if ($isEdit):
+        // The next letter to any one address. Prefilled with the site's admin
+        // address, or with the one just used.
+        $testEmailValue = isset($testEmailAddress) && $testEmailAddress !== '' ? $testEmailAddress : (string) get_option('admin_email');
+        ?>
+        <div class="postbox" id="scheduler-send-test" style="max-width:900px;margin-top:24px;">
+            <div class="postbox-header">
+                <h2 class="hndle"><span><?php esc_html_e('Send test e-mail', 'mawiblah'); ?></span></h2>
+            </div>
+            <div class="inside">
+                <?php if (isset($testEmailResult)): ?>
+                    <div class="notice <?php echo $testEmailResult['sent'] ? 'notice-success' : 'notice-error'; ?> inline" style="margin:0 0 12px;">
+                        <p>
+                            <?php
+                            if ($testEmailResult['sent'] && $testEmailResult['next_send']) {
+                                printf(
+                                    /* translators: 1: e-mail address, 2: date and time of the next send */
+                                    esc_html__('Test e-mail sent to %1$s with the letter of the send on %2$s.', 'mawiblah'),
+                                    esc_html($testEmailValue),
+                                    esc_html(wp_date('Y-m-d H:i', (int) $testEmailResult['next_send'], wp_timezone()))
+                                );
+                            } elseif ($testEmailResult['sent']) {
+                                printf(
+                                    /* translators: %s: e-mail address */
+                                    esc_html__('Test e-mail sent to %s. This schedule has no send ahead, so the campaign was sent as it stands.', 'mawiblah'),
+                                    esc_html($testEmailValue)
+                                );
+                            } else {
+                                printf(
+                                    /* translators: %s: why the test e-mail was not sent */
+                                    esc_html__('The test e-mail was not sent: %s.', 'mawiblah'),
+                                    esc_html($testEmailResult['reason'])
+                                );
+                            }
+                            ?>
+                        </p>
+                    </div>
+                <?php endif; ?>
+
+                <form method="POST" action="<?php echo esc_url(admin_url('admin.php?page=mawiblah-scheduler&action=scheduler-send-test&schedulerId=' . (int) $scheduler->id) . '#scheduler-send-test'); ?>">
+                    <?php wp_nonce_field('scheduler-send-test_' . (int) $scheduler->id); ?>
+                    <input type="hidden" name="schedulerId" value="<?php echo (int) $scheduler->id; ?>">
+                    <p>
+                        <label for="scheduler-test-email"><?php esc_html_e('E-mail address', 'mawiblah'); ?></label><br>
+                        <input type="email" id="scheduler-test-email" name="test_email" class="regular-text" required
+                               value="<?php echo esc_attr($testEmailValue); ?>">
+                        <input type="submit" class="button" value="<?php esc_attr_e('Send test e-mail', 'mawiblah'); ?>">
+                    </p>
+                    <p class="description"><?php esc_html_e('Sends the next send\'s letter, with its changes above, to this address now, with "[Test]" before the subject. Save the schedule first: unsaved changes are not in it. Nothing about the schedule or its campaign changes, and the address still gets the real send if it is a subscriber.', 'mawiblah'); ?></p>
+                </form>
+            </div>
+        </div>
+
         <div class="postbox" style="max-width:900px;margin-top:24px;">
             <div class="postbox-header">
                 <h2 class="hndle"><span><?php esc_html_e('History', 'mawiblah'); ?></span></h2>

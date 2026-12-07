@@ -415,6 +415,92 @@ class CronSend
     }
 
     /**
+     * Sends one test copy of a campaign to any address, and says what happened.
+     *
+     * For the "Send test e-mail" box on a schedule: whoever is editing it sees the
+     * letter that will go out, in their own inbox, without being a tester. Nothing
+     * of the campaign changes -- no counters, no send state (lockTemplate() marks
+     * the campaign as sending; that is put back) -- and the address is not recorded
+     * as sent under either key, so the scheduled test run and the real send treat it
+     * as before. An address that belongs to a subscriber is filled in as that
+     * subscriber, so the letter's links and unsubscribe work as they would for them.
+     *
+     * @param int    $campaignPostId Campaign post ID.
+     * @param string $email          Where the test copy goes.
+     * @return array{sent:bool, reason:string} reason is set when nothing was sent.
+     */
+    public static function sendTestEmail(int $campaignPostId, string $email): array
+    {
+        $result   = ['sent' => false, 'reason' => ''];
+        $email    = sanitize_email($email);
+        $campaign = Campaigns::getCampaignById($campaignPostId);
+
+        if (!is_email($email)) {
+            $result['reason'] = __('the e-mail address is not valid', 'mawiblah');
+            return $result;
+        }
+
+        if (!$campaign) {
+            $result['reason'] = __('the campaign no longer exists', 'mawiblah');
+            return $result;
+        }
+
+        if (!Settings::sendEmails()) {
+            $result['reason'] = __('e-mail sending is switched off in settings', 'mawiblah');
+            return $result;
+        }
+
+        $status   = get_post_meta($campaignPostId, 'status', true);
+        $template = Campaigns::lockTemplate($campaign, true);
+        update_post_meta($campaignPostId, 'status', $status);
+
+        if ($template === false) {
+            $result['reason'] = __('the e-mail template could not be rendered', 'mawiblah');
+            return $result;
+        }
+
+        $subscriber = Subscribers::getSubscriber($email);
+        $headers    = ['Content-Type: text/html; charset=UTF-8'];
+
+        if ($subscriber) {
+            $unsubUrl = add_query_arg([
+                'subscriber' => $subscriber->subscriberHash,
+                'token'      => Subscribers::getUnsubToken($subscriber->id, $subscriber->email),
+                'campaign'   => $campaign->campaignHash,
+            ], rest_url('mawiblah/v1/unsubscribe'));
+            $headers[] = 'List-Unsubscribe: <' . $unsubUrl . '>';
+            $headers[] = 'List-Unsubscribe-Post: List-Unsubscribe=One-Click';
+        } else {
+            // Not a subscriber: the letter still needs someone to be addressed to.
+            $subscriber = (object) ['id' => 0, 'email' => $email, 'subscriberHash' => 'test'];
+        }
+
+        $mailerError      = '';
+        $captureMailError = static function (\WP_Error $error) use (&$mailerError): void {
+            $mailerError = $error->get_error_message();
+        };
+        add_action('wp_mail_failed', $captureMailError);
+
+        /* translators: %s: campaign e-mail subject */
+        $subject        = sprintf(__('[Test] %s', 'mawiblah'), $campaign->subject);
+        $result['sent'] = (bool) wp_mail($email, $subject, Campaigns::fillTemplate($template, $campaign, $subscriber), $headers);
+
+        remove_action('wp_mail_failed', $captureMailError);
+
+        if (!$result['sent']) {
+            $result['reason'] = $mailerError ?: __('the mail server did not accept the e-mail', 'mawiblah');
+        }
+
+        Logs::addLog('scheduler', "Test e-mail to {$email}: {$campaign->post_title}", [
+            'campaignPostId' => $campaignPostId,
+            'sent'           => $result['sent'],
+            'reason'         => $result['reason'],
+        ]);
+
+        return $result;
+    }
+
+    /**
      * Sends a campaign to its testers, in test mode, and says what happened.
      *
      * A schedule's test run, sent there and then -- testers are a handful, not a

@@ -53,6 +53,7 @@ class Tests
             'campaign-workflow' => 'Campaign Workflow (test / approve / start / finish)',
             'campaign-counters' => 'Campaign Counters',
             'campaign-template' => 'Campaign Template & Placeholders',
+            'default-templates' => 'Default Email Templates (shipped letters & all variables)',
             'subscribers'       => 'Subscriber CRUD & Audience Hash',
             'unsubscribe'       => 'Unsubscribe Flow',
             'click-tracking'    => 'Click Tracking (triple-count)',
@@ -61,6 +62,8 @@ class Tests
             'default-audiences'          => 'Default Audiences (Unsubed + Testers)',
             'programmatic-subscribe'     => 'Programmatic Subscribe (mawiblah_subscribe hook)',
             'logging'                    => 'Logging (write & verify file log)',
+            'scheduler-dnd'              => 'Scheduled Do-Not-Disturb Override',
+            'scheduler-condition'        => 'Scheduled Send Condition (shortcode gate)',
         ];
     }
 
@@ -81,6 +84,7 @@ class Tests
             'campaign-workflow' => self::campaignWorkflowScenario(),
             'campaign-counters' => self::campaignCountersScenario(),
             'campaign-template' => self::campaignTemplateScenario(),
+            'default-templates' => self::defaultTemplatesScenario(),
             'subscribers'       => self::subscriberScenario(),
             'unsubscribe'       => self::unsubscribeScenario(),
             'click-tracking'    => self::clickTrackingScenario(),
@@ -89,6 +93,8 @@ class Tests
             'default-audiences'          => self::defaultAudiencesScenario(),
             'programmatic-subscribe'     => self::programmaticSubscribeScenario(),
             'logging'                    => self::loggingScenario(),
+            'scheduler-dnd'              => self::schedulerDontDisturbScenario(),
+            'scheduler-condition'        => self::schedulerSendConditionScenario(),
             default                      => self::echoResult('Unknown scenario: ' . $scenario, 'error'),
         };
     }
@@ -257,6 +263,23 @@ class Tests
         self::echoTitle('fillTemplate replaces URL-encoded %7BcampaignHash%7D');
         self::echoResult(!str_contains($filled, '%7BcampaignHash%7D') ? 'Replaced' : 'Not replaced', !str_contains($filled, '%7BcampaignHash%7D') ? 'success' : 'error');
 
+        add_shortcode('mawiblah_test_custom', static fn() => 'CUSTOM-OUTPUT');
+        $shortcodeFilled = Campaigns::fillTemplate('[mawiblah_test_custom] [gdlnks_newsletter_title]', $c, $sub);
+        remove_shortcode('mawiblah_test_custom');
+
+        self::echoTitle('fillTemplate expands any registered shortcode');
+        $expanded = str_contains($shortcodeFilled, 'CUSTOM-OUTPUT');
+        self::echoResult($expanded ? 'Expanded' : 'Not expanded', $expanded ? 'success' : 'error');
+
+        self::echoTitle('fillTemplate leaves [gdlnks_newsletter_title] untouched');
+        $untouched = str_contains($shortcodeFilled, '[gdlnks_newsletter_title]');
+        self::echoResult($untouched ? 'Left as-is' : 'Still replaced', $untouched ? 'success' : 'error');
+
+        self::echoTitle('[mawiblah_title] renders the campaign title');
+        $titleFilled = Campaigns::fillTemplate('[mawiblah_title]', $c, $sub);
+        $hasTitle = str_contains($titleFilled, 'Title');
+        self::echoResult($hasTitle ? 'Rendered' : 'Not rendered', $hasTitle ? 'success' : 'error');
+
         self::echoTitle('lockTemplate returns false for non-existent template');
         $result = Campaigns::lockTemplate($c, false);
         self::echoResult($result === false ? 'Correctly false' : 'Should return false', $result === false ? 'success' : 'error');
@@ -396,10 +419,6 @@ class Tests
         self::echoResult($total === 0 && $unique === 0 && $users === 0 ? 'All zero' : "Not zero (total=$total unique=$unique users=$users)", $total === 0 && $unique === 0 && $users === 0 ? 'success' : 'error');
 
         self::echoTitle('First visit — all three increment');
-        // Start the session first so any existing store data is loaded, then wipe it.
-        // Doing $_SESSION = [] before session_start() would be overwritten by the store restore.
-        if ( ! session_id() ) { session_start(); }
-        $_SESSION = [];
         Visits::visit($c->campaignHash, $sub1->subscriberHash, $url);
         $total  = (int) get_post_meta($cId, 'linksClickedTotal', true);
         $unique = (int) get_post_meta($cId, 'linksClicked', true);
@@ -424,7 +443,6 @@ class Tests
         self::echoResult("total=$total unique=$unique users=$users", $ok ? 'success' : 'error');
 
         self::echoTitle('New subscriber — uniqueUserClicks increments');
-        $_SESSION = [];
         Visits::visit($c->campaignHash, $sub2->subscriberHash, $url);
         $users = (int) get_post_meta($cId, 'uniqueUserClicks', true);
         self::echoResult("users=$users", $users === 2 ? 'success' : 'error');
@@ -467,11 +485,35 @@ class Tests
             return SubscriptionForm::subscribe($makeRequest($body))->get_data();
         };
 
+        // The route is the real one, captcha and all, and a site with reCAPTCHA
+        // switched on would fail every step below for want of a token. The
+        // verification is answered here rather than switched off in settings,
+        // so a test that dies halfway cannot leave the form unguarded.
+        $passRecaptcha = fn() => true;
+        add_filter('mawiblah_recaptcha_pre_verify', $passRecaptcha);
+
+        if (Settings::recaptchaReady()) {
+            self::echoTitle('reCAPTCHA is active on this site');
+            self::echoResult('Verification is answered by the test for the steps below', 'success');
+        }
+
         self::echoTitle('New email → subscriber created, added to both audiences');
         $res = $call(['email' => $email, 'audienceHashes' => $hashes, 'honeypot' => '']);
         $sub = Subscribers::getSubscriber($email);
         $ok  = $res['status'] === 'ok' && $sub;
-        self::echoResult($ok ? 'OK' : 'Failed', $ok ? 'success' : 'error');
+        self::echoResult($ok ? 'OK' : 'Failed', $ok ? 'success' : 'error', $ok ? null : $res);
+
+        if (!$sub) {
+            // Everything below reads that subscriber. Without this the run ends
+            // in a fatal and the page says only "critical error", which hides
+            // the one result that mattered.
+            self::echoResult('Nothing was subscribed, so the rest of this scenario cannot run.', 'error');
+            remove_filter('mawiblah_recaptcha_pre_verify', $passRecaptcha);
+            self::deleteSubscribersByEmail($email);
+            if ($aud1Id) { wp_delete_term($aud1Id, Subscribers::postType() . '_category'); }
+            if ($aud2Id) { wp_delete_term($aud2Id, Subscribers::postType() . '_category'); }
+            return;
+        }
 
         self::echoTitle('Same active email → silent ok, no duplicate');
         $res  = $call(['email' => $email, 'audienceHashes' => $hashes, 'honeypot' => '']);
@@ -514,6 +556,7 @@ class Tests
         self::echoResult($rejected ? 'Correctly rejected' : 'Should be rejected', $rejected ? 'success' : 'error');
 
         // Cleanup
+        remove_filter('mawiblah_recaptcha_pre_verify', $passRecaptcha);
         self::deleteSubscribersByEmail($email);
         self::deleteSubscribersByEmail('honeypot@mawiblah.test');
         if ($aud1Id) wp_delete_term($aud1Id, Subscribers::postType() . '_category');
@@ -759,6 +802,340 @@ class Tests
 
         Campaigns::deleteCampaign($cId);
         wp_delete_post($sub->id, true);
+        self::echoResult('Cleaned up', 'success');
+    }
+
+    // -------------------------------------------------------------------------
+    // Default Email Templates
+    // -------------------------------------------------------------------------
+
+    /**
+     * In-browser integration test: the letters the plugin ships are discoverable, the default
+     * newsletter still lists the latest 3 articles, and a full render of the all-variables
+     * diagnostic template leaves no variable behind. Any leftover is named by its marker.
+     */
+    public static function defaultTemplatesScenario(): void
+    {
+        self::echoHeading('Default Email Templates');
+
+        $defaultTemplate = 'mawiblah-newsletter-template';
+        $allVarsTemplate = 'mawiblah-all-variables-test';
+
+        self::echoTitle('Default newsletter template is shipped');
+        $defaultSource = Templates::getEmailTemplateByName($defaultTemplate);
+        self::echoResult(
+            is_string($defaultSource) ? 'Found: ' . $defaultTemplate : 'Missing: ' . $defaultTemplate,
+            is_string($defaultSource) ? 'success' : 'error'
+        );
+
+        self::echoTitle('Default newsletter template is offered in the template list');
+        $listed = Templates::validateEmailTemplate($defaultTemplate);
+        self::echoResult($listed ? 'Listed' : 'Not listed', $listed ? 'success' : 'error');
+
+        self::echoTitle('Default newsletter template renders the latest 3 articles');
+        $hasLatest = is_string($defaultSource) && str_contains($defaultSource, '[mawiblah_newest_articles count="3"]');
+        self::echoResult($hasLatest ? 'Renders latest 3' : 'Latest-3 shortcode missing', $hasLatest ? 'success' : 'error');
+
+        self::echoTitle('All-variables diagnostic template is shipped');
+        $allVarsSource = Templates::getEmailTemplateByName($allVarsTemplate);
+        self::echoResult(
+            is_string($allVarsSource) ? 'Found: ' . $allVarsTemplate : 'Missing: ' . $allVarsTemplate,
+            is_string($allVarsSource) ? 'success' : 'error'
+        );
+
+        if (!is_string($allVarsSource)) {
+            self::echoResult('Skipping the render checks — the diagnostic template is not installed.', 'error');
+            return;
+        }
+
+        self::echoTitle('Every registered mawiblah_ shortcode appears in the diagnostic template');
+        $missing = [];
+        foreach ($GLOBALS['shortcode_tags'] as $tag => $callback) {
+            if (!is_array($callback) || ($callback[0] ?? null) !== ShortCodes::class) {
+                continue;
+            }
+            if (!str_contains($allVarsSource, '[' . $tag)) {
+                $missing[] = $tag;
+            }
+        }
+        self::echoResult(
+            $missing ? 'Not exercised: ' . implode(', ', $missing) : 'All registered shortcodes covered',
+            $missing ? 'error' : 'success'
+        );
+
+        $cId = Campaigns::addCampaign('All Variables Test', 'Diagnostic subject', 'Diagnostic title', 'Diagnostic body', [], $allVarsTemplate);
+        $c   = Campaigns::getCampaignById($cId);
+        $sub = Subscribers::addSubscriber('alltokens@mawiblah.test');
+
+        self::echoTitle('lockTemplate renders the diagnostic template');
+        $locked = Campaigns::lockTemplate($c, true);
+        self::echoResult($locked === false ? 'Template could not be locked' : 'Locked', $locked === false ? 'error' : 'success');
+
+        if ($locked !== false) {
+            $rendered = Campaigns::fillTemplate($locked, $c, $sub);
+
+            self::echoTitle('Every variable was replaced');
+            $leftovers = [];
+            preg_match_all('/data-mawiblah-marker="([^"]+)">(.*?)<\/li>/s', $allVarsSource, $matches, PREG_SET_ORDER);
+            foreach ($matches as [, $marker, $token]) {
+                $token = trim($token);
+                if ($token !== '' && str_contains($rendered, $token)) {
+                    $leftovers[] = $marker;
+                }
+            }
+            self::echoResult(
+                $leftovers ? 'Not replaced: ' . implode(', ', $leftovers) : 'All ' . count($matches) . ' variables replaced',
+                $leftovers ? 'error' : 'success'
+            );
+
+            self::echoTitle('Unsubscribe link carries the real campaign and subscriber hashes');
+            $hashed = str_contains($rendered, 'unsubscribe=' . $sub->email)
+                && str_contains($rendered, $sub->subscriberHash)
+                && str_contains($rendered, $c->campaignHash);
+            self::echoResult($hashed ? 'Hashes filled in' : 'Placeholders left in the link', $hashed ? 'success' : 'error');
+        }
+
+        $archived = MAWIBLAH_PLUGIN_DIR . '/email_templates/archived/' . $cId . '_' . $allVarsTemplate . '.html';
+        if (file_exists($archived)) {
+            unlink($archived);
+        }
+
+        Campaigns::deleteCampaign($cId);
+        wp_delete_post($sub->id, true);
+        self::echoResult('Cleaned up', 'success');
+    }
+
+    // -------------------------------------------------------------------------
+    // Scheduled Do-Not-Disturb Override
+    // -------------------------------------------------------------------------
+
+    /**
+     * In-browser integration test: a schedule's do-not-disturb override is stored, handed to
+     * the run it belongs to, and dropped again afterwards.
+     *
+     * SchedulerCron is not called here — it would walk the site's real schedules and could
+     * start a real send. What it writes for a due schedule is written directly instead, so
+     * the resolution CronSend performs is the thing under test.
+     */
+    public static function schedulerDontDisturbScenario(): void
+    {
+        self::echoHeading('Scheduled Do-Not-Disturb Override');
+
+        $globalThreshold = max(0, (int) Settings::dontDisturbThreshold());
+        $scheduleThreshold = 90;
+
+        $cId = Campaigns::addCampaign('DND Override Test Campaign', 'Subject', 'Title', 'Content', [], 'test-template');
+
+        self::echoTitle('No override — the global setting decides');
+        $resolved = CronSend::doNotDisturbThreshold($cId);
+        self::echoResult(
+            "Resolved {$resolved}s, global is {$globalThreshold}s",
+            $resolved === $globalThreshold ? 'success' : 'error'
+        );
+
+        self::echoTitle('Schedule stores the override');
+        $sId = Scheduler::add('DND Override Test Schedule', $cId, 'weekly', '09:00', 1, '', '', true, $scheduleThreshold, false);
+        $scheduler = Scheduler::getById((int) $sId);
+        $ok = $scheduler && $scheduler->override_dnd && $scheduler->dnd_threshold === $scheduleThreshold;
+        self::echoResult(
+            $ok ? "override_dnd=1, dnd_threshold={$scheduler->dnd_threshold}" : 'Override was not stored on the schedule',
+            $ok ? 'success' : 'error',
+            $ok ? null : $scheduler
+        );
+
+        self::echoTitle('The run started by that schedule uses the override');
+        update_post_meta($cId, CronSend::DND_OVERRIDE_META, $scheduler->dnd_threshold);
+        $resolved = CronSend::doNotDisturbThreshold($cId);
+        self::echoResult(
+            "Resolved {$resolved}s, schedule asked for {$scheduleThreshold}s",
+            $resolved === $scheduleThreshold ? 'success' : 'error'
+        );
+
+        self::echoTitle('An override of 0 disables the check rather than falling back');
+        update_post_meta($cId, CronSend::DND_OVERRIDE_META, 0);
+        $resolved = CronSend::doNotDisturbThreshold($cId);
+        self::echoResult(
+            "Resolved {$resolved}s",
+            $resolved === 0 ? 'success' : 'error'
+        );
+
+        self::echoTitle('Finishing the send drops the override');
+        CronSend::clearDoNotDisturbOverride($cId);
+        $resolved = CronSend::doNotDisturbThreshold($cId);
+        self::echoResult(
+            "Resolved {$resolved}s, back to the global {$globalThreshold}s",
+            $resolved === $globalThreshold ? 'success' : 'error'
+        );
+
+        self::echoTitle('Turning the override off clears the stored threshold');
+        Scheduler::update((int) $sId, 'DND Override Test Schedule', $cId, 'weekly', '09:00', 1, '', '', false, $scheduleThreshold, false);
+        $scheduler = Scheduler::getById((int) $sId);
+        $ok = $scheduler && !$scheduler->override_dnd && $scheduler->dnd_threshold === 0;
+        self::echoResult(
+            $ok ? 'override_dnd=0, dnd_threshold=0' : 'A stale threshold survived the override being switched off',
+            $ok ? 'success' : 'error',
+            $ok ? null : $scheduler
+        );
+
+        Scheduler::delete((int) $sId);
+        Campaigns::deleteCampaign($cId);
+        self::echoResult('Cleaned up', 'success');
+    }
+
+    // -------------------------------------------------------------------------
+    // Scheduled Send Condition
+    // -------------------------------------------------------------------------
+
+    /**
+     * In-browser integration test: the send-condition shortcode gate.
+     *
+     * Registers two throwaway shortcodes -- one that answers, one that returns
+     * nothing -- and runs the scheduler against each, checking what it did
+     * rather than what it said: a schedule that sends leaves a run open on the
+     * campaign, one that refuses records why and moves to its next occurrence.
+     */
+    public static function schedulerSendConditionScenario(): void
+    {
+        self::echoHeading('Scheduled Send Condition (shortcode gate)');
+
+        add_shortcode('mawiblah_test_condition_yes', fn($atts) => 'yes, ' . ($atts['campaign_id'] ?? 'no id'));
+        add_shortcode('mawiblah_test_condition_no', fn() => '   ');
+
+        $cId = Campaigns::addCampaign('Send Condition Test Campaign', 'Subject', 'Title', 'Content', [], 'test-template');
+        update_post_meta($cId, 'testApproved', time());
+
+        // Due a minute ago, so the next check picks it up.
+        $sId = Scheduler::add('Send Condition Test Schedule', $cId, 'daily', '09:00', 1, '', '', false, 0, false);
+        Scheduler::updateMeta((int) $sId, ['next_send' => time() - 60]);
+
+        self::echoTitle('The shortcode is called with the campaign id');
+        $answer = trim(do_shortcode("[mawiblah_test_condition_yes campaign_id='{$cId}']"));
+        self::echoResult(
+            $answer === "yes, {$cId}" ? "Returned \"{$answer}\"" : "Returned \"{$answer}\", expected \"yes, {$cId}\"",
+            $answer === "yes, {$cId}" ? 'success' : 'error'
+        );
+
+        // ---- A condition that answers lets the occurrence through ------------
+        self::echoTitle('A condition that answers -> the send starts');
+        update_post_meta($cId, 'send_condition_shortcode', 'mawiblah_test_condition_yes');
+        SchedulerCron::check();
+
+        // The occurrence is sent as a run campaign of its own.
+        $runId    = (int) Scheduler::getById((int) $sId)->last_run_campaign_id;
+        $run      = $runId ? Campaigns::getCampaignById($runId) : null;
+        $started  = $run && !empty($run->backgroundStarted);
+        self::echoResult(
+            $started ? "A background send of run campaign #{$runId} started" : 'The send did not start',
+            $started ? 'success' : 'error',
+            $started ? null : ['runCampaignId' => $runId, 'backgroundStarted' => $run->backgroundStarted ?? null]
+        );
+
+        $runs = Scheduler::getRuns((int) $sId);
+        $recorded = $runs && empty($runs[0]['skipped_reason']);
+        self::echoResult(
+            $recorded ? 'History recorded it as a run, not a refusal' : 'History did not record a run',
+            $recorded ? 'success' : 'error',
+            $recorded ? null : $runs
+        );
+
+        // Put the schedule back to rest before the second half: a run still
+        // sending would be skipped as "still running" rather than by the condition.
+        if ($runId) {
+            CronSend::unschedule($runId);
+            Campaigns::deleteCampaign($runId);
+        }
+        delete_post_meta($sId, 'last_run_campaign_id');
+        delete_post_meta($sId, 'run_history');
+        Scheduler::updateMeta((int) $sId, ['next_send' => time() - 60]);
+
+        // ---- A condition that says nothing blocks it ------------------------
+        self::echoTitle('A condition that returns nothing -> the occurrence is skipped');
+        update_post_meta($cId, 'send_condition_shortcode', 'mawiblah_test_condition_no');
+        SchedulerCron::check();
+
+        $blocked  = !Scheduler::getById((int) $sId)->last_run_campaign_id;
+        self::echoResult(
+            $blocked ? 'No send was started' : 'The send started even though the condition returned nothing',
+            $blocked ? 'success' : 'error'
+        );
+
+        self::echoTitle('The refusal is recorded, with its reason');
+        $runs   = Scheduler::getRuns((int) $sId);
+        $reason = $runs[0]['skipped_reason'] ?? '';
+        $ok     = $reason !== '' && str_contains($reason, 'mawiblah_test_condition_no');
+        self::echoResult(
+            $ok ? "History says: {$reason}" : 'The refusal was not recorded with a reason',
+            $ok ? 'success' : 'error',
+            $ok ? null : $runs
+        );
+
+        self::echoTitle('The schedule moved on to its next occurrence');
+        $scheduler = Scheduler::getById((int) $sId);
+        $moved     = $scheduler && $scheduler->next_send > time();
+        self::echoResult(
+            $moved ? 'next_send is ' . wp_date('Y-m-d H:i', $scheduler->next_send) : 'next_send was left in the past',
+            $moved ? 'success' : 'error'
+        );
+
+        self::echoTitle('Both answers were written to the log');
+        // Today's file only: the condition was evaluated a moment ago, and
+        // reading five years of logs to find it would be silly.
+        $logged = '';
+        foreach (Logs::getLogFiles() as $logFile) {
+            if (($logFile['date'] ?? '') !== wp_date('Y-m-d')) {
+                continue;
+            }
+            if (!empty($logFile['file']) && is_readable($logFile['file'])) {
+                $logged = (string) file_get_contents($logFile['file']);
+            }
+        }
+        $sawSend = str_contains($logged, 'mawiblah_test_condition_yes');
+        $sawSkip = str_contains($logged, 'mawiblah_test_condition_no');
+        self::echoResult(
+            $sawSend && $sawSkip
+                ? 'The log names the condition and what it returned, both times'
+                : sprintf('Log missing: %s%s', $sawSend ? '' : 'the sending answer ', $sawSkip ? '' : 'the refusal'),
+            $sawSend && $sawSkip ? 'success' : 'error'
+        );
+
+        // ---- A whole shortcode in the field --------------------------------
+        // The field takes a name. A value copied as `[name campaign_id="N"]`
+        // was wrapped a second time, and what was left around the answer made
+        // it non-empty, so the condition could never say no.
+        self::echoTitle('A whole shortcode in the field -> its empty answer still skips the occurrence');
+        delete_post_meta($sId, 'run_history');
+        Scheduler::updateMeta((int) $sId, ['next_send' => time() - 60]);
+        update_post_meta($cId, 'send_condition_shortcode', '[mawiblah_test_condition_no campaign_id="' . $cId . '"]');
+        SchedulerCron::check();
+
+        $blocked  = !Scheduler::getById((int) $sId)->last_run_campaign_id;
+        self::echoResult(
+            $blocked ? 'No send was started' : 'The send started: the brackets and attributes in the field were wrapped a second time',
+            $blocked ? 'success' : 'error',
+            $blocked ? null : Scheduler::getRuns((int) $sId)
+        );
+
+        // ---- A condition nobody registered ----------------------------------
+        // WordPress prints an unknown shortcode back as text, which is not empty.
+        self::echoTitle('A condition that is not a registered shortcode -> the occurrence is skipped');
+        delete_post_meta($sId, 'run_history');
+        Scheduler::updateMeta((int) $sId, ['next_send' => time() - 60]);
+        update_post_meta($cId, 'send_condition_shortcode', 'mawiblah_test_condition_missing');
+        SchedulerCron::check();
+
+        $runs     = Scheduler::getRuns((int) $sId);
+        $reason   = $runs[0]['skipped_reason'] ?? '';
+        $ok       = !Scheduler::getById((int) $sId)->last_run_campaign_id && str_contains($reason, 'mawiblah_test_condition_missing');
+        self::echoResult(
+            $ok ? "History says: {$reason}" : 'An unknown shortcode did not stop the send',
+            $ok ? 'success' : 'error',
+            $ok ? null : $runs
+        );
+
+        Scheduler::delete((int) $sId);
+        Campaigns::deleteCampaign($cId);
+        remove_shortcode('mawiblah_test_condition_yes');
+        remove_shortcode('mawiblah_test_condition_no');
         self::echoResult('Cleaned up', 'success');
     }
 }

@@ -149,13 +149,22 @@ class Subscribers
             'menu_name' => __('Subscriber Audiences', 'mawiblah'),
         ];
 
+        // Not public, and said explicitly: register_taxonomy() defaults public
+        // to true, which gave every audience a front-end archive at
+        // /subscriber-category/<slug>/ — a page listing how this site segments
+        // the people who signed up to it, and one an SEO plugin will happily
+        // put in the sitemap. Audiences are an admin-side grouping of a post
+        // type that is itself not public.
         $taxonomy_args = [
             'hierarchical' => true,
             'labels' => $taxonomy_labels,
+            'public' => false,
+            'publicly_queryable' => false,
+            'show_in_nav_menus' => false,
             'show_ui' => true,
             'show_admin_column' => true,
-            'query_var' => true,
-            'rewrite' => ['slug' => 'subscriber-category'],
+            'query_var' => false,
+            'rewrite' => false,
         ];
 
         register_taxonomy(Subscribers::postType() . '_category', [Subscribers::postType()], $taxonomy_args);
@@ -226,10 +235,14 @@ class Subscribers
         $post->firstInteraction = get_post_meta($post->id, 'firstInteraction', true) ?? null;
 
         if (!$post->subscriberHash) {
-            update_post_meta($post->id, 'subscriberHash', Helpers::generateSubscriberHash($post->id));
+            $post->subscriberHash = Helpers::generateSubscriberHash($post->id);
+            update_post_meta($post->id, 'subscriberHash', $post->subscriberHash);
         }
 
-        $post->audiences = get_the_terms($post->id, Subscribers::postType() . '_category');
+        // get_the_terms() answers false for a subscriber in no audience and a WP_Error
+        // when the taxonomy is missing; isTester() iterates this, so it is always a list.
+        $audiences = get_the_terms($post->id, Subscribers::postType() . '_category');
+        $post->audiences = is_array($audiences) ? $audiences : [];
 
         return $post;
     }
@@ -292,7 +305,7 @@ class Subscribers
 
         $audienceHash = get_term_meta($audience->term_id, 'audienceHash', true);
         if (!$audienceHash) {
-            $audienceHash = md5((string) $audience->term_id);
+            $audienceHash = Helpers::randomHash();
             add_term_meta($audience->term_id, 'audienceHash', $audienceHash, true);
         }
         $audience->audienceHash = $audienceHash;
@@ -455,7 +468,7 @@ class Subscribers
         }
         $unsubToken = get_post_meta($id, 'unsubToken', true);
         if (!$unsubToken) {
-            $unsubToken = md5($id . $subEmail);
+            $unsubToken = Helpers::randomHash();
             add_post_meta($id, 'unsubToken', $unsubToken);
         }
         return $unsubToken;
@@ -780,16 +793,45 @@ class Subscribers
     }
 
     /**
-     * Marks an email as successfully sent and updates the last interaction timestamp.
+     * Marks an email as successfully sent and, for a real send, updates the last
+     * interaction timestamp.
      *
-     * @param int $subscriberId   Subscriber post ID.
-     * @param int $campaignPostId Campaign post ID.
+     * A test e-mail is not a disturbance: it goes to the testers ahead of the real
+     * send, and stamping lastInteraction made the do-not-disturb rule skip them for
+     * the real send it was a preview of. The scheduled test run already leaves the
+     * timestamp alone (CronSend::sendTestRun()); this covers the manual test send.
+     *
+     * @param int  $subscriberId   Subscriber post ID.
+     * @param int  $campaignPostId Campaign post ID.
+     * @param bool $testMode       Whether this was a test e-mail.
      */
     public static function sentEmail(int $subscriberId, int $campaignPostId, bool $testMode = false): void
     {
+        self::markCampaignProcessed($subscriberId, $campaignPostId, $testMode);
+        if (!$testMode) {
+            self::updateLastInteraction($subscriberId);
+        }
+    }
+
+    /**
+     * Records that a campaign is finished with this subscriber, without claiming
+     * an email reached them.
+     *
+     * Every skip path used to call sentEmail(), which stamps lastInteraction --
+     * the very field the do-not-disturb rule reads. A subscriber skipped for
+     * being inside the quiet window therefore had that window restarted from the
+     * moment of the skip, so any further campaign kept pushing it forward and
+     * they could never come out of it.
+     *
+     * @param int  $subscriberId   Subscriber post ID.
+     * @param int  $campaignPostId Campaign post ID.
+     * @param bool $testMode       Whether this is the test phase of the campaign.
+     * @return void
+     */
+    public static function markCampaignProcessed(int $subscriberId, int $campaignPostId, bool $testMode = false): void
+    {
         $key = $testMode ? 'sent_test_' . $campaignPostId : 'sent_' . $campaignPostId;
         update_post_meta($subscriberId, $key, 'sent');
-        self::updateLastInteraction($subscriberId);
     }
 
     /** Clears the test-send flag for all subscribers for a given campaign. Called by testReset(). */
@@ -816,16 +858,48 @@ class Subscribers
             update_post_meta($subscriberId, 'sent_' . $campaignPostId . '_error', $reason);
         }
 
+        self::countFailure($subscriberId);
+    }
+
+    /**
+     * Adds one to the subscriber's lifetime failure count, and moves them into
+     * the "Failing Email" audience once it reaches the configured threshold.
+     *
+     * Shared by a send that failed on the spot and a bounce counted as a
+     * failure, so both reach Failing Email by the same rule.
+     *
+     * @param int $subscriberId Subscriber post ID.
+     * @return bool True when this failure moved the subscriber into Failing Email.
+     */
+    public static function countFailure(int $subscriberId): bool
+    {
         $failCount = (int) get_post_meta($subscriberId, 'email_fail_count', true) + 1;
         update_post_meta($subscriberId, 'email_fail_count', $failCount);
 
-        $threshold = Settings::failingEmailThreshold();
-        if ($failCount >= $threshold) {
-            $audience = self::failingEmailAudience();
-            if ($audience && !has_term($audience->term_id, self::postType() . '_category', $subscriberId)) {
-                self::addSubscriberToAudience($subscriberId, $audience->term_id);
-            }
+        if ($failCount < Settings::failingEmailThreshold()) {
+            return false;
         }
+
+        return self::moveToFailingEmail($subscriberId);
+    }
+
+    /**
+     * Puts a subscriber into the "Failing Email" audience, which every send skips.
+     *
+     * @param int $subscriberId Subscriber post ID.
+     * @return bool True when they were not in it already.
+     */
+    public static function moveToFailingEmail(int $subscriberId): bool
+    {
+        $audience = self::failingEmailAudience();
+
+        if (!$audience || has_term($audience->term_id, self::postType() . '_category', $subscriberId)) {
+            return false;
+        }
+
+        self::addSubscriberToAudience($subscriberId, (int) $audience->term_id);
+
+        return true;
     }
 
     /** Returns the "Failing Email" system audience term, creating it if it does not exist. */
@@ -886,30 +960,28 @@ class Subscribers
     }
 
     /**
-     * Increments the subscriber's total activity counter and, when not already counted in
-     * the current session, the per-session activity counter.
+     * Records a link click for a subscriber.
      *
-     * @param string $subscriberHash Subscriber identifier hash.
-     * @return int|null Updated per-session activity count, or null if subscriber not found.
+     * Always increments activityTotal; activity only for the subscriber's first click in a
+     * campaign, as Campaigns::linkCLicked() reports it.
+     *
+     * @param string $subscriberHash  Subscriber identifier hash.
+     * @param bool   $firstInCampaign Whether this is their first click in the campaign.
+     * @return int|null Updated activity count, or null if subscriber not found.
      */
-    public static function linksClicked($subscriberHash)
+    public static function linksClicked($subscriberHash, bool $firstInCampaign = true)
     {
         $subscriber = self::getSubscriberBySubscriberHash($subscriberHash);
-        
+
         if (!$subscriber) {
             Logs::addLog('Subscriber not found', '', ['subscriberHash' => $subscriberHash]);
             return;
         }
-        
+
         $subscriber->activityTotal++;
         update_post_meta($subscriber->id, 'activityTotal', $subscriber->activityTotal);
 
-        // lets check if visit is in session already
-        // check if session started
-        if (!session_id()) {
-            session_start();
-        }
-        if (isset($_SESSION['campaignHash']) && isset($_SESSION['subscriberHash'])) {
+        if (!$firstInCampaign) {
             return $subscriber->activity;
         }
 

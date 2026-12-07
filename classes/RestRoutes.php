@@ -8,20 +8,39 @@ class RestRoutes
     /**
      * Returns a processed email template with all shortcodes evaluated.
      *
-     * Requires editor capabilities. Used by the campaign editor to preview template output.
+     * Requires editor capabilities. Used by the campaign editor to preview
+     * template output, and by the send itself through the loopback in
+     * Templates::getTemplateByNameViaRest().
      *
-     * @param \WP_REST_Request $request JSON body containing 'template' (template name string).
+     * 'campaign' is optional and is what makes the difference between a letter
+     * carrying the campaign's own title and content and one carrying the
+     * fallbacks: the shortcodes are expanded here, so the campaign has to be
+     * held here. A preview without one is unchanged.
+     *
+     * @param \WP_REST_Request $request JSON body: 'template' (name), optional 'campaign' (post ID).
      * @return \WP_REST_Response Template HTML content and template name.
      */
     public static function getHtmlTemplate(\WP_REST_Request $request): \WP_REST_Response
     {
         $template        = sanitize_text_field($request->get_param('template') ?? '');
+        $campaignPostId  = (int) ($request->get_param('campaign') ?? 0);
         $templateContent = Templates::getEmailTemplateByName($template);
-        $templateContent = do_shortcode($templateContent);
+
+        // A template that is not there is not an "ok" answer. Reporting 200 with
+        // template:false made the caller blame the loopback — nonces, cookies,
+        // auth — for a plain missing file. It also fed false to do_shortcode(),
+        // which returns it unchanged (no "[" to find), so the lie travelled.
+        if ($templateContent === false) {
+            return new \WP_REST_Response([
+                'status'       => 'error',
+                'message'      => sprintf('Template not found: %s', $template),
+                'templateName' => $template,
+            ], 404);
+        }
 
         return new \WP_REST_Response([
             'status'       => 'ok',
-            'template'     => $templateContent,
+            'template'     => Templates::renderWithCampaign($templateContent, $campaignPostId ?: null),
             'templateName' => $template,
         ], 200);
     }
@@ -50,7 +69,8 @@ class RestRoutes
      * Core send-email logic: validates inputs, applies all skip rules, sends via wp_mail(),
      * and updates campaign counters.
      *
-     * Skip rules (in order): unsubscribed, already sent, do-not-disturb threshold,
+     * Skip rules (in order): unsubscribed, already sent, do-not-disturb threshold (ignored,
+     * with a log entry, for a tester in test mode),
      * email sending disabled in settings, not a tester in test mode, template unavailable.
      *
      * @param \WP_REST_Request $request
@@ -203,7 +223,22 @@ class RestRoutes
         $timeLeftInSeconds = $timeLeftInSeconds - ($days * 60 * 60 * 24);
         $daysHoursSecondsLeft = $days."d ".gmdate("H:i:s", $timeLeftInSeconds);
 
-        if ($subscriberDontDisturb){
+        // A tester in test mode gets the test e-mail whatever the threshold says. The
+        // test is how a campaign gets approved, and a tester who received any letter
+        // recently would otherwise never see the one they are meant to check.
+        $testerIgnoresDontDisturb = $subscriberDontDisturb && $testMode && $isTester;
+
+        if ($testerIgnoresDontDisturb) {
+            Logs::addLog('send-email', "Tester {$email}: do-not-disturb threshold not reached (left {$daysHoursSecondsLeft}), sending the test e-mail anyway", [
+                'campaignPostId'        => $campaignPostId,
+                'subscriberId'          => $subscriberId,
+                'email'                 => $email,
+                'timeDiff'              => $timeDiff,
+                'doNotDisturbThreshold' => $doNotDisturbThreshold,
+            ]);
+        }
+
+        if ($subscriberDontDisturb && !$testerIgnoresDontDisturb){
             $emailsSkipped++;
             Campaigns::updateCounters($campaign, $emailsSent, $emailsFailed, $emailsSkipped, $emailsUnsubed);
             
@@ -232,7 +267,8 @@ class RestRoutes
             $message = false;
 
             if ($testMode && $isTester) {
-                $message = "Email sending is off: Would send, Tester in test mode, but email sending is off in settings";
+                $message = "Email sending is off: Would send, Tester in test mode, but email sending is off in settings"
+                    . ($testerIgnoresDontDisturb ? " (do-not-disturb threshold not reached, ignored for a tester)" : '');
             }
 
             if (!$message && !$isTester && $testMode) {
@@ -337,11 +373,11 @@ class RestRoutes
             'campaign'   => $campaign->campaignHash,
         ], rest_url('mawiblah/v1/unsubscribe'));
 
-        $emailHeaders = [
+        $emailHeaders = array_merge([
             'Content-Type: text/html; charset=UTF-8',
             'List-Unsubscribe: <' . $unsubUrl . '>',
             'List-Unsubscribe-Post: List-Unsubscribe=One-Click',
-        ];
+        ], BounceParser::trackingHeaders((string) $campaign->campaignHash, (string) $subscriber->subscriberHash));
 
         $mailerError    = '';
         $captureMailError = function (\WP_Error $error) use (&$mailerError) {
@@ -387,10 +423,14 @@ class RestRoutes
                     'timeDiff' => $timeDiff,
                     'doNotDisturbThreshold' => $doNotDisturbThreshold,
                     'alreadySent' => $alreadySent,
-                    'lastItem' => $lastItem
+                    'lastItem' => $lastItem,
+                    'testerIgnoresDontDisturb' => $testerIgnoresDontDisturb,
                 ],
                 'status' => 'ok',
                 'message' => "Email sent to {$email} successfully!"
+                    . ($testerIgnoresDontDisturb
+                        ? " Do-not-disturb threshold not reached (left {$daysHoursSecondsLeft}), but sent anyway: this is a tester e-mail in test mode."
+                        : '')
             ];
         }
 

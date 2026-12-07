@@ -277,7 +277,7 @@ class Renderer
      * Renders the campaign scheduler admin page, dispatching based on the 'action' query parameter.
      *
      * Actions: list (default), create-scheduler, scheduler-edit, save-scheduler,
-     *          scheduler-delete, scheduler-pause, scheduler-activate.
+     *          scheduler-delete, scheduler-pause, scheduler-activate, scheduler-send-test.
      *
      * @param array|null $debug Optional debug data.
      */
@@ -298,6 +298,21 @@ class Renderer
                 require MAWIBLAH_PLUGIN_DIR . '/templates/scheduler/edit.php';
                 break;
 
+            // The "Send test e-mail" box: the next letter to one address, then back
+            // to the same edit screen with what happened.
+            case 'scheduler-send-test':
+                $schedulerId = isset($_POST['schedulerId']) ? (int) $_POST['schedulerId'] : 0;
+                $scheduler   = $schedulerId ? Scheduler::getById($schedulerId) : null;
+                if ($scheduler && Helpers::canEdit()) {
+                    check_admin_referer('scheduler-send-test_' . $schedulerId);
+                    $testEmailAddress = sanitize_email(wp_unslash($_POST['test_email'] ?? ''));
+                    $testEmailResult  = Scheduler::sendTestEmail($scheduler, $testEmailAddress);
+                    // prepareRunCampaign() may have just made the run campaign.
+                    $scheduler = Scheduler::getById($schedulerId);
+                }
+                require MAWIBLAH_PLUGIN_DIR . '/templates/scheduler/edit.php';
+                break;
+
             case 'save-scheduler':
                 if (Helpers::canEdit()) {
                     check_admin_referer('save-scheduler');
@@ -306,6 +321,13 @@ class Renderer
                     $name         = sanitize_text_field($_POST['name'] ?? '');
                     $campaignId   = (int) ($_POST['campaign_id'] ?? 0);
                     $scheduleType = sanitize_key($_POST['schedule_type'] ?? 'once');
+
+                    // An unknown type would fall through computeNextSend() to
+                    // "tomorrow" and then behave like nothing on the form said,
+                    // so it is answered here instead.
+                    if (!in_array($scheduleType, ['once', 'daily', 'weekly', 'monthly'], true)) {
+                        $scheduleType = 'once';
+                    }
                     $sendTime     = sanitize_text_field($_POST['send_time'] ?? '09:00');
                     $sendDate     = sanitize_text_field($_POST['send_date'] ?? '');
                     $endDate      = sanitize_text_field($_POST['end_date'] ?? '');
@@ -319,11 +341,34 @@ class Renderer
                         $sendDay = 1;
                     }
 
+                    // Do-not-disturb override. With the box unticked the submitted number is
+                    // dropped rather than stored, so a value left in the field cannot come
+                    // back to life the next time the box is ticked.
+                    $overrideDnd  = !empty($_POST['override_dnd']);
+                    $dndThreshold = $overrideDnd ? absint($_POST['dnd_threshold'] ?? 0) : 0;
+
+                    $testRun     = !empty($_POST['test_run']);
+                    $testRunDays = Scheduler::clampTestRunDays(absint($_POST['test_run_days'] ?? Scheduler::TEST_RUN_DAYS_DEFAULT));
+
                     if ($name && $campaignId) {
                         if ($schedulerId) {
-                            Scheduler::update($schedulerId, $name, $campaignId, $scheduleType, $sendTime, $sendDay, $sendDate, $endDate);
+                            Scheduler::update($schedulerId, $name, $campaignId, $scheduleType, $sendTime, $sendDay, $sendDate, $endDate, $overrideDnd, $dndThreshold, $testRun, $testRunDays);
                         } else {
-                            Scheduler::add($name, $campaignId, $scheduleType, $sendTime, $sendDay, $sendDate, $endDate);
+                            $schedulerId = Scheduler::add($name, $campaignId, $scheduleType, $sendTime, $sendDay, $sendDate, $endDate, $overrideDnd, $dndThreshold, $testRun, $testRunDays);
+                        }
+
+                        // What the next send says instead of the campaign. The fields
+                        // start as the campaign's text, so what is still the campaign's
+                        // is not an override. Sanitised in setNextOverrides(); the
+                        // content may carry HTML, like the campaign's own.
+                        if ($schedulerId) {
+                            Scheduler::setNextOverrides(
+                                (int) $schedulerId,
+                                wp_unslash($_POST['next_subject'] ?? ''),
+                                wp_unslash($_POST['next_content_title'] ?? ''),
+                                wp_unslash($_POST['next_content'] ?? ''),
+                                Campaigns::getCampaignById($campaignId)
+                            );
                         }
                     }
                 }
@@ -391,6 +436,13 @@ class Renderer
     public static function logs()
     {
         require MAWIBLAH_PLUGIN_DIR . "/templates/logs.php";
+        exit;
+    }
+
+    /** Renders the bounced emails review page and exits. */
+    public static function bounces()
+    {
+        require MAWIBLAH_PLUGIN_DIR . "/templates/bounces.php";
         exit;
     }
 }

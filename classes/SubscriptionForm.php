@@ -4,6 +4,9 @@ namespace Mawiblah;
 
 class SubscriptionForm
 {
+    /** Template name a theme can override this letter with, in mawiblah/email_templates/. */
+    const RESUBSCRIBE_TEMPLATE = 'resubscribe-confirm';
+
     const RECAPTCHA_VERIFY_URL = 'https://www.google.com/recaptcha/api/siteverify';
     const RECAPTCHA_THRESHOLD  = 0.5;
 
@@ -13,6 +16,21 @@ class SubscriptionForm
         if (isset($_GET['mawiblah-resubscribe'])) {
             self::handleResubscribeConfirmation();
         }
+    }
+
+    /**
+     * A keyed signature of a form's audience list, so the public endpoint can
+     * tell a list this site rendered from one a request made up. Order and
+     * duplicates do not matter.
+     *
+     * @param string[] $audienceHashes
+     */
+    public static function audienceSignature(array $audienceHashes): string
+    {
+        $hashes = array_values(array_unique(array_map('strval', $audienceHashes)));
+        sort($hashes);
+
+        return hash_hmac('sha256', 'mawiblah-audiences|' . implode(',', $hashes), wp_salt('auth'));
     }
 
     /**
@@ -26,11 +44,13 @@ class SubscriptionForm
     {
         $siteKey        = Settings::recaptchaSiteKey();
         $recaptcha      = Settings::recaptchaReady();
+        $recaptchaVersion = $recaptcha ? Settings::recaptchaVersion() : 'disabled';
         $label          = $options['label']          ?? __('Email', 'mawiblah');
         $placeholder    = $options['placeholder']    ?? __('your@email.com', 'mawiblah');
         $buttonText     = $options['buttonText']     ?? __('Subscribe', 'mawiblah');
         $successMessage = $options['successMessage'] ?? '';
         $errorMessage   = $options['errorMessage']   ?? '';
+        $audienceSignature = self::audienceSignature($audienceHashes);
         ob_start();
         include MAWIBLAH_TEMPLATE_DIR . '/subscription-form/form.php';
         return ob_get_clean();
@@ -51,6 +71,7 @@ class SubscriptionForm
         $audienceHashes = array_map('sanitize_text_field', (array) ($request->get_param('audienceHashes') ?? []));
         $honeypot       = $request->get_param('honeypot') ?? '';
         $recaptchaToken = sanitize_text_field($request->get_param('recaptchaToken') ?? '');
+        $signature      = sanitize_text_field($request->get_param('audienceSignature') ?? '');
 
         // Honeypot — silently succeed so bots think it worked
         if (!empty($honeypot)) {
@@ -62,6 +83,21 @@ class SubscriptionForm
             if (!self::verifyRecaptcha($recaptchaToken)) {
                 return new \WP_REST_Response(['status' => 'error', 'message' => __('Verification failed. Please try again.', 'mawiblah')], 400);
             }
+        }
+
+        // Only the audience list a rendered form offered, signed when it was
+        // rendered: a request cannot name audiences of its own choosing.
+        if ($audienceHashes && !hash_equals(self::audienceSignature($audienceHashes), $signature)) {
+            return new \WP_REST_Response(['status' => 'error', 'message' => __('Verification failed. Please try again.', 'mawiblah')], 400);
+        }
+
+        // Never through the public form, whatever a form was configured with.
+        $unsubed = Subscribers::unsubedAudience();
+        if ($unsubed && !empty($unsubed->term_id)) {
+            $unsubedHash = Subscribers::getAudience((int) $unsubed->term_id)->audienceHash ?? '';
+            $audienceHashes = array_values(array_filter($audienceHashes, static function ($hash) use ($unsubedHash) {
+                return '' === $unsubedHash || $hash !== $unsubedHash;
+            }));
         }
 
         $result = self::subscribeByEmail($email, $audienceHashes);
@@ -142,6 +178,34 @@ class SubscriptionForm
             $confirmUrl
         );
 
+        /*
+         * A theme can dress this letter the way it dresses its own, by putting
+         * `resubscribe-confirm.html` in its `mawiblah/email_templates/` folder
+         * -- the same place, and the same search order, campaign templates come
+         * from. Shortcodes in it are evaluated, then these placeholders are
+         * filled:
+         *
+         *   {{confirm_url}}       the link the letter exists to carry
+         *   {{site_name}}         blog name
+         *   {{subscriber_email}}  who is being asked
+         *
+         * With no such file the plain-text letter below is sent, which is what
+         * a plugin should do on a site that has expressed no opinion.
+         */
+        $template = Templates::getEmailTemplateByName(self::RESUBSCRIBE_TEMPLATE);
+
+        if (is_string($template) && trim($template) !== '') {
+            $html = strtr(do_shortcode($template), [
+                '{{confirm_url}}'      => esc_url($confirmUrl),
+                '{{site_name}}'        => esc_html(get_bloginfo('name')),
+                '{{subscriber_email}}' => esc_html($subscriber->email),
+            ]);
+
+            wp_mail($subscriber->email, $subject, $html, ['Content-Type: text/html; charset=UTF-8']);
+
+            return;
+        }
+
         wp_mail($subscriber->email, $subject, $body);
     }
 
@@ -208,18 +272,39 @@ class SubscriptionForm
     }
 
     /**
-     * Verifies a reCAPTCHA v3 token against the Google siteverify API.
+     * Verifies a reCAPTCHA token against the Google siteverify API.
      *
-     * Returns false immediately for empty tokens. Requires a score >= RECAPTCHA_THRESHOLD (0.5).
+     * Returns false immediately for empty tokens. A v2 answer only has to be
+     * valid; a v3 one also has to score at least RECAPTCHA_THRESHOLD (0.5).
      *
      * @param string $token reCAPTCHA v3 token from the browser.
      * @return bool True if verification passed, false otherwise.
      */
     private static function verifyRecaptcha(string $token): bool
     {
+        /**
+         * Answer the captcha without asking Google.
+         *
+         * Return true or false to decide the verification outright; return null
+         * (the default) to let it proceed. This exists so an integration test
+         * can exercise the subscribe route on a site that has the captcha
+         * switched on -- the alternative was a test that switches the site's
+         * captcha off and hopes it gets to switch it back.
+         *
+         * @param bool|null $verified Decision, or null to carry on.
+         * @param string    $token    The token the browser sent, if any.
+         */
+        $verified = apply_filters('mawiblah_recaptcha_pre_verify', null, $token);
+
+        if (is_bool($verified)) {
+            return $verified;
+        }
+
         if (empty($token)) {
             return false;
         }
+
+        $version = Settings::recaptchaVersion();
 
         $response = wp_remote_post(self::RECAPTCHA_VERIFY_URL, [
             'body' => [
@@ -234,8 +319,17 @@ class SubscriptionForm
 
         $data = json_decode(wp_remote_retrieve_body($response), true);
 
-        return isset($data['success'], $data['score'])
-            && $data['success'] === true
-            && $data['score'] >= self::RECAPTCHA_THRESHOLD;
+        if (empty($data['success'])) {
+            return false;
+        }
+
+        // v2 is answered or it is not. v3 always "succeeds" and puts the answer
+        // in the score -- a reply without one means the keys are a v2 pair on a
+        // v3 form, not a visitor to trust.
+        if ($version === 'v2') {
+            return true;
+        }
+
+        return isset($data['score']) && $data['score'] >= self::RECAPTCHA_THRESHOLD;
     }
 }

@@ -13,6 +13,18 @@ class Campaigns
     const STAT_LINKS_CLICKED = 'linksClicked';
     const STAT_EMAILS_OPENED = 'emailsOpened';
 
+    /** On a run campaign (one occurrence of a schedule, see Scheduler): the schedule. */
+    const RUN_SCHEDULER_META = 'scheduler_id';
+
+    /** On a run campaign: the campaign it was copied from. */
+    const RUN_SOURCE_META = 'source_campaign_id';
+
+    /** On a run campaign: the occurrence (Unix timestamp) it was made for. */
+    const RUN_FOR_META = 'scheduled_for';
+
+    /** Transient prefix, per user, for notices about the Send Condition Shortcode just saved. */
+    const SEND_CONDITION_NOTICE = 'mawiblah_send_condition_notice_';
+
     // exampel http://gudlenieks.test/?utm_source=email&utm_medium=email&utm_campaign=monthly-email&mawiblahId=%7BmawiblahId%7D&unsubscribe=%7Bemail%7D
     /** Registers the campaign post type and hooks campaign meta boxes and save handlers. */
     public static function init()
@@ -20,6 +32,7 @@ class Campaigns
         self::registerPostType();
         add_action('add_meta_boxes', [self::class, 'addMetaBoxes']);
         add_action('save_post', [self::class, 'saveMetaBoxData']);
+        add_action('admin_notices', [self::class, 'showSendConditionNotices']);
     }
 
     /** Registers the Campaign Details and Campaign Statistics meta boxes on the campaign edit screen. */
@@ -102,7 +115,111 @@ class Campaigns
         }
 
         update_post_meta($post_id, 'rerender_on_recurring', isset($_POST['rerender_on_recurring']) ? '1' : '0');
-        update_post_meta($post_id, 'send_condition_shortcode', sanitize_text_field($_POST['send_condition_shortcode'] ?? ''));
+        self::saveSendCondition((int) $post_id, sanitize_text_field(wp_unslash($_POST['send_condition_shortcode'] ?? '')));
+    }
+
+    /**
+     * Reduces a Send Condition Shortcode value to the bare shortcode name the field has to hold.
+     *
+     * The scheduler adds the brackets and the campaign_id itself, so a value entered as a
+     * whole shortcode -- `[name campaign_id="5"]`, as the Help page used to show it -- was
+     * wrapped a second time, and the condition could never stop a send. The name is read
+     * from such a value and everything around it dropped.
+     *
+     * @param string $value The field value.
+     * @return string|null The shortcode name, '' for a blank value, null when no name can be read.
+     */
+    public static function sendConditionShortcodeName(string $value): ?string
+    {
+        $value = trim($value);
+        if ($value === '') {
+            return '';
+        }
+
+        if (!preg_match('/^\[*\s*([^\s\[\]\/<>&=\'"]+)(?:[\s\/\]]|$)/u', $value, $matches)) {
+            return null;
+        }
+
+        return $matches[1];
+    }
+
+    /**
+     * Stores the Send Condition Shortcode as a name only, and says what was done to it.
+     *
+     * A value no name can be read from leaves the stored condition as it was: blanking it
+     * would quietly turn a conditional campaign into one that always sends.
+     *
+     * @param int    $postId The campaign post ID.
+     * @param string $value  The sanitized, unslashed field value.
+     */
+    private static function saveSendCondition(int $postId, string $value): void
+    {
+        $name = self::sendConditionShortcodeName($value);
+
+        if ($name === null) {
+            self::flashSendConditionNotice('error', sprintf(
+                /* translators: %s: the value entered in the field */
+                __('Send Condition Shortcode: "%s" is not a shortcode name, so the field was left unchanged. Enter the name only, e.g. mawiblah_new_posts_since_last_sent.', 'mawiblah'),
+                $value
+            ));
+            return;
+        }
+
+        update_post_meta($postId, 'send_condition_shortcode', $name);
+
+        if ($name === '') {
+            return;
+        }
+
+        if ($name !== $value) {
+            self::flashSendConditionNotice('warning', sprintf(
+                /* translators: 1: the shortcode name that was saved, 2: the value entered in the field */
+                __('Send Condition Shortcode: "%2$s" was saved as "%1$s". The field takes the shortcode name only -- the brackets and the campaign ID are added automatically.', 'mawiblah'),
+                $name,
+                $value
+            ));
+        }
+
+        if (!shortcode_exists($name)) {
+            self::flashSendConditionNotice('warning', sprintf(
+                /* translators: %s: shortcode name */
+                __('Send Condition Shortcode: no shortcode named "%s" is registered. Scheduled sends of this campaign are skipped until it is.', 'mawiblah'),
+                $name
+            ));
+        }
+    }
+
+    /** Keeps a Send Condition notice for the current user until the next admin page after the save redirect. */
+    private static function flashSendConditionNotice(string $type, string $message): void
+    {
+        $key     = self::SEND_CONDITION_NOTICE . get_current_user_id();
+        $notices = get_transient($key) ?: [];
+
+        // save_post can run more than once for a single save.
+        $notices[md5($message)] = ['type' => $type, 'message' => $message];
+
+        set_transient($key, $notices, 5 * MINUTE_IN_SECONDS);
+    }
+
+    /** Prints, once, the Send Condition notices left by the current user's last campaign save. */
+    public static function showSendConditionNotices(): void
+    {
+        $key     = self::SEND_CONDITION_NOTICE . get_current_user_id();
+        $notices = get_transient($key);
+
+        if (!$notices) {
+            return;
+        }
+
+        delete_transient($key);
+
+        foreach ((array) $notices as $notice) {
+            printf(
+                '<div class="notice notice-%s is-dismissible"><p>%s</p></div>',
+                esc_attr($notice['type']),
+                esc_html($notice['message'])
+            );
+        }
     }
 
     /**
@@ -123,25 +240,108 @@ class Campaigns
 
         \Mawiblah\Templates::loadTemplate('stats/styles.php', []);
 
-        $rawStats = self::getStatsForCampaign($campaign);
-        $conversionStats = self::getConversionStatsForCampaign($campaign);
+        // A schedule's sends: one section each, newest first. The run on this
+        // page is open, the others are folded under it.
+        $runs = self::scheduleRuns($campaign);
+        if (!$runs) {
+            self::renderStats($campaign, $campaign->post_title);
+            return;
+        }
 
+        $openIndex = 0;
+        foreach ($runs as $i => $run) {
+            if ((int) $run['campaign']->id === (int) $campaign->id && !$run['legacy']) {
+                $openIndex = $i;
+                break;
+            }
+        }
+
+        echo '<div class="mawiblah-runs">';
+        foreach ($runs as $i => $run) {
+            $label = wp_date('Y-m-d H:i', (int) $run['started']);
+            $summary = [
+                sprintf(__('sent %s', 'mawiblah'), number_format_i18n((int) $run['sent'])),
+            ];
+            if ($run['uniqueUsers'] !== null) {
+                $summary[] = sprintf(__('clicked by %s', 'mawiblah'), number_format_i18n((int) $run['uniqueUsers']));
+            }
+            $summary[] = sprintf(__('clicks %s', 'mawiblah'), number_format_i18n((int) $run['clicks']));
+            if (!$run['finished']) {
+                $summary[] = __('still sending', 'mawiblah');
+            }
+
+            printf(
+                '<details class="mawiblah-run"%s><summary><strong>%s</strong> <span>%s</span>%s</summary>',
+                $i === $openIndex ? ' open' : '',
+                esc_html($label),
+                esc_html(implode(' · ', $summary)),
+                (int) $run['campaign']->id !== (int) $campaign->id
+                    ? ' <a href="' . esc_url(get_edit_post_link($run['campaign']->id)) . '">' . esc_html__('open campaign', 'mawiblah') . '</a>'
+                    : ''
+            );
+
+            if ($run['legacy']) {
+                echo '<p class="description">' . esc_html(
+                    $run['latestLegacy']
+                        ? __('Sent before each send had a campaign of its own, so this campaign holds earlier sends too. Sent counts are this send\'s; links and "clicked by" may include late clicks on earlier sends; the day and hour charts count only clicks after this send started.', 'mawiblah')
+                        : __('Sent before each send had a campaign of its own. Sent counts are from the schedule\'s run history; per-link counts and "clicked by" were not kept per send, so only the clicks between this send and the next are shown.', 'mawiblah')
+                ) . '</p>';
+            }
+
+            self::renderStats($run['statsCampaign'], $label, (int) $run['from'], (int) $run['to'], !$run['legacy'] || $run['latestLegacy']);
+            echo '</details>';
+        }
+        echo '</div>';
+        echo '<style>
+            .mawiblah-run { border: 1px solid #dcdcde; border-radius: 4px; margin: 0 0 8px; background: #fff; }
+            .mawiblah-run > summary { cursor: pointer; padding: 10px 12px; font-size: 14px; }
+            .mawiblah-run > summary span { color: #50575e; margin-left: 6px; }
+            .mawiblah-run > summary a { margin-left: 8px; font-size: 12px; }
+            .mawiblah-run[open] > summary { border-bottom: 1px solid #dcdcde; background: #f6f7f7; }
+            .mawiblah-run > .description { margin: 10px 12px 0; }
+            .mawiblah-run > .wrap.mawiblah { padding: 0 12px 12px; }
+        </style>';
+    }
+
+    /**
+     * The stats charts for one send.
+     *
+     * @param object $campaign  Campaign whose counters to show.
+     * @param string $title     Heading of each chart.
+     * @param int    $from      Count click and open times from here (0: all).
+     * @param int    $to        ... up to here (0: no end).
+     * @param bool   $withLinks Show the counter charts and the links table; false for a
+     *                          send whose counters were not kept on their own.
+     */
+    private static function renderStats(object $campaign, string $title, int $from = 0, int $to = 0, bool $withLinks = true): void
+    {
         $campaignData = [
             'campaign' => $campaign,
-            'title' => $campaign->post_title,
-            'stats' => $rawStats
-        ];
-
-        $conversionData = [
-            'campaign' => $campaign,
-            'title' => $campaign->post_title,
-            'stats' => $conversionStats
+            'title' => $title,
+            'stats' => self::getStatsForCampaign($campaign),
+            'from' => $from,
+            'to' => $to,
         ];
 
         echo '<div class="wrap mawiblah">';
-        \Mawiblah\Templates::loadTemplate('stats/campaign-raw.php', $campaignData);
-        \Mawiblah\Templates::loadTemplate('stats/campaign-conversion.php', $conversionData);
-        \Mawiblah\Templates::loadTemplate('stats/last-links.php', $campaignData);
+        if ($withLinks) {
+            \Mawiblah\Templates::loadTemplate('stats/campaign-raw.php', $campaignData);
+            \Mawiblah\Templates::loadTemplate('stats/campaign-conversion.php', array_merge($campaignData, [
+                'stats' => self::getConversionStatsForCampaign($campaign),
+            ]));
+            \Mawiblah\Templates::loadTemplate('stats/last-links.php', $campaignData);
+        } else {
+            // Only what was kept for this send: no zeros for what was not.
+            echo '<section><h2>' . esc_html($title) . ' - ' . esc_html__('Campaign raw stats', 'mawiblah') . '</h2><div class="graph-wrap">';
+            \Mawiblah\Templates::renderTable([__('Stat', 'mawiblah'), __('Count', 'mawiblah')], [
+                [__('Sent emails', 'mawiblah'), number_format_i18n((int) $campaign->emailsSend)],
+                [__('Email sending failed', 'mawiblah'), number_format_i18n((int) $campaign->emailsFailed)],
+                [__('Email sending skipped', 'mawiblah'), number_format_i18n((int) $campaign->emailsSkipped)],
+                [__('Unsubscribed', 'mawiblah'), number_format_i18n((int) $campaign->emailsUnsubed)],
+                [__('Links clicked', 'mawiblah'), number_format_i18n((int) $campaign->linksClicked)],
+            ]);
+            echo '</div></section>';
+        }
         \Mawiblah\Templates::loadTemplate('stats/last-days.php', $campaignData);
         \Mawiblah\Templates::loadTemplate('stats/last-hours.php', $campaignData);
         if (\Mawiblah\Settings::openTrackingEnabled()) {
@@ -149,6 +349,117 @@ class Campaigns
             \Mawiblah\Templates::loadTemplate('stats/last-open-hours.php', $campaignData);
         }
         echo '</div>';
+    }
+
+    /** How many sends of a schedule the stats box shows. */
+    const STATS_RUNS_SHOWN = 12;
+
+    /**
+     * The sends of the schedule a campaign belongs to, newest first, for the stats box.
+     *
+     * A run campaign holds one send. A schedule's own campaign held every send made
+     * before runs had campaigns of their own (a "legacy" send): their counters were
+     * overwritten each time, so the sent counts come from the schedule's run history
+     * and the click and open times are split by when each send started.
+     *
+     * @param object $campaign Campaign with meta attached.
+     * @return array<int, array<string, mixed>> Empty when the campaign is not a schedule's.
+     */
+    public static function scheduleRuns(object $campaign): array
+    {
+        $schedulerId = (int) ($campaign->scheduler_id ?? 0);
+        if (!$schedulerId) {
+            foreach (\Mawiblah\Scheduler::getAll() as $scheduler) {
+                if ((int) $scheduler->campaign_id === (int) $campaign->id) {
+                    $schedulerId = (int) $scheduler->id;
+                    break;
+                }
+            }
+        }
+        if (!$schedulerId) {
+            return [];
+        }
+
+        $history = array_values(array_filter(
+            \Mawiblah\Scheduler::getRuns($schedulerId),
+            static fn ($run) => empty($run['test']) && !empty($run['campaign_id']) && !empty($run['started'])
+        ));
+        usort($history, static fn ($a, $b) => (int) $b['started'] <=> (int) $a['started']);
+        $history = array_slice($history, 0, self::STATS_RUNS_SHOWN);
+
+        $runs = [];
+        $nextLegacyStart = [];
+        $loaded = [];
+
+        foreach ($history as $entry) {
+            $id = (int) $entry['campaign_id'];
+            $loaded[$id] = $loaded[$id] ?? self::getCampaignById($id);
+            $runCampaign = $loaded[$id];
+            if (!$runCampaign) {
+                continue;
+            }
+
+            $legacy = !(int) get_post_meta($id, self::RUN_SCHEDULER_META, true);
+            $latestLegacy = $legacy && !isset($nextLegacyStart[$id]);
+            $from = $legacy ? (int) $entry['started'] : 0;
+            $to = $legacy ? (int) ($nextLegacyStart[$id] ?? 0) : 0;
+
+            $statsCampaign = $runCampaign;
+            $uniqueUsers = is_numeric($runCampaign->uniqueUserClicks) ? (int) $runCampaign->uniqueUserClicks : 0;
+            $clicks = count(self::timesWithin(get_post_meta($id, 'click_time', false), $from, $to));
+
+            if ($legacy && !$latestLegacy) {
+                // Counters of a send that a later one overwrote: from the run history.
+                $statsCampaign = clone $runCampaign;
+                $statsCampaign->emailsSend = (int) ($entry['sent'] ?? 0);
+                $statsCampaign->emailsFailed = (int) ($entry['failed'] ?? 0);
+                $statsCampaign->emailsSkipped = (int) ($entry['skipped'] ?? 0);
+                $statsCampaign->emailsUnsubed = (int) ($entry['unsubed'] ?? 0);
+                $statsCampaign->emailsNewlyUnsubed = '';
+                $statsCampaign->uniqueUserClicks = '';
+                $statsCampaign->linksClicked = $clicks;
+                $statsCampaign->emailsOpened = count(self::timesWithin(get_post_meta($id, 'open_time', false), $from, $to));
+                $uniqueUsers = null;
+            }
+
+            if ($legacy) {
+                $nextLegacyStart[$id] = (int) $entry['started'];
+            }
+
+            $runs[] = [
+                'campaign' => $runCampaign,
+                'statsCampaign' => $statsCampaign,
+                'started' => (int) $entry['started'],
+                'finished' => (int) ($entry['finished'] ?? 0),
+                'sent' => (int) ($legacy && !$latestLegacy ? ($entry['sent'] ?? 0) : $runCampaign->emailsSend),
+                'uniqueUsers' => $uniqueUsers,
+                'clicks' => $clicks,
+                'legacy' => $legacy,
+                'latestLegacy' => $latestLegacy,
+                'from' => $from,
+                'to' => $to,
+            ];
+        }
+
+        return $runs;
+    }
+
+    /**
+     * The timestamps within [$from, $to); 0 leaves that end open.
+     *
+     * @param array $times Unix timestamps (post meta strings).
+     * @return array
+     */
+    private static function timesWithin(array $times, int $from, int $to): array
+    {
+        if (!$from && !$to) {
+            return $times;
+        }
+
+        return array_values(array_filter($times, static function ($time) use ($from, $to) {
+            $time = (int) $time;
+            return (!$from || $time >= $from) && (!$to || $time < $to);
+        }));
     }
 
     /**
@@ -160,6 +471,50 @@ class Campaigns
     public static function deleteCampaign($campaignPostId)
     {
         return wp_delete_post($campaignPostId);
+    }
+
+    /**
+     * The campaign's language as WPML has it ("lv"), or '' when WPML is not there or
+     * does not know the campaign.
+     *
+     * @param int $campaignPostId Campaign post ID.
+     * @return string
+     */
+    public static function language(int $campaignPostId): string
+    {
+        $lang = apply_filters('wpml_element_language_code', null, [
+            'element_id'   => $campaignPostId,
+            'element_type' => self::postType(),
+        ]);
+
+        return is_string($lang) ? sanitize_key($lang) : '';
+    }
+
+    /**
+     * When the campaign was last sent out: its own finish or that of the newest run
+     * campaign copied from it, whichever is later.
+     *
+     * @param int $campaignPostId Campaign post ID.
+     * @return int Unix timestamp, or 0 when it has never finished a send.
+     */
+    public static function lastFinished(int $campaignPostId): int
+    {
+        $finished = [(int) get_post_meta($campaignPostId, 'campaignFinished', true)];
+
+        $runs = get_posts([
+            'post_type'      => self::postType(),
+            'post_status'    => 'any',
+            'posts_per_page' => -1,
+            'fields'         => 'ids',
+            'meta_key'       => self::RUN_SOURCE_META,
+            'meta_value'     => $campaignPostId,
+        ]);
+
+        foreach ($runs as $runId) {
+            $finished[] = (int) get_post_meta($runId, 'campaignFinished', true);
+        }
+
+        return max($finished);
     }
 
     /**
@@ -358,6 +713,8 @@ class Campaigns
         // Default true: empty meta (never saved) is treated as enabled.
         $post->rerender_on_recurring        = get_post_meta($post->id, 'rerender_on_recurring', true) !== '0';
         $post->send_condition_shortcode     = get_post_meta($post->id, 'send_condition_shortcode', true) ?: '';
+        $post->scheduler_id                 = (int) get_post_meta($post->id, self::RUN_SCHEDULER_META, true);
+        $post->source_campaign_id           = (int) get_post_meta($post->id, self::RUN_SOURCE_META, true);
 
         if (!$post->campaignHash) {
             $post->campaignHash = Helpers::generateCampaignHash($post->id);
@@ -694,9 +1051,13 @@ class Campaigns
             return false;
         }
 
-        $templateHTML = do_shortcode($templateHTML);
-        $templateHTML = str_replace('[gdlnks_newsletter_title]', $campaign->contentTitle ?? $campaign->post_title, $templateHTML);
-        $templateHTML = str_replace('[gdlnks_newsletter_content]', $campaign->post_content, $templateHTML);
+        ShortCodes::setCampaign($campaign);
+        try {
+            $templateHTML = do_shortcode($templateHTML);
+        } finally {
+            ShortCodes::setCampaign(null);
+        }
+
         $templateHTML = str_replace('{campaignHash}', $campaign->campaignHash, $templateHTML);
 
         return $templateHTML;
@@ -718,10 +1079,12 @@ class Campaigns
     {
         $email = $subscriber->email;
         $campaignPostId = $campaign->id;
-        $templateHTML = do_shortcode($template);
-        $templateHTML = str_replace('[gdlnks_newsletter_title]', $campaign->post_title, $templateHTML);
-
-        $templateHTML = str_replace('[gdlnks_newsletter_content]', get_the_content($campaign->id), $templateHTML);
+        ShortCodes::setCampaign($campaign);
+        try {
+            $templateHTML = do_shortcode($template);
+        } finally {
+            ShortCodes::setCampaign(null);
+        }
 
         $templateHTML = str_replace('{campaignHash}', $campaign->campaignHash, $templateHTML);
         $templateHTML = str_replace('{subscriberHash}', $subscriber->subscriberHash, $templateHTML);
@@ -804,48 +1167,54 @@ class Campaigns
         }
     }
 
+    /** Post meta on a campaign: one row per subscriber who clicked anything in it. */
+    const CLICKED_BY_META = 'clicked_by';
+
+    /** Post meta on a campaign: one row per subscriber and link they clicked. */
+    const CLICKED_LINK_META = 'clicked_link';
+
     /**
      * Records a link click for a campaign URL, updating all three click counters.
      *
-     * Always increments linksClickedTotal. Increments linksClicked and uniqueUserClicks
-     * only when the session doesn't already carry them (prevents double-counting per session).
+     * Always increments linksClickedTotal. uniqueUserClicks counts a subscriber's first
+     * click in the campaign, linksClicked (and the per-URL count) a subscriber's first
+     * click on that URL.
      *
-     * @param string $campaignHash Campaign identifier hash.
-     * @param string $url          The URL that was clicked.
-     * @return int Updated per-session click count, or 0 if campaign not found.
+     * Who already clicked what is kept on the campaign, not in a PHP session: the link
+     * itself names the subscriber, so the answer does not depend on which browser they
+     * use, and no page needs a session cookie (which keeps it out of any page cache).
+     * resetCounters() clears it along with the counters.
+     *
+     * @param string $campaignHash   Campaign identifier hash.
+     * @param string $url            The URL that was clicked.
+     * @param string $subscriberHash Subscriber identifier hash.
+     * @return array{found: bool, firstInCampaign: bool} Whether the campaign exists, and
+     *               whether this was the subscriber's first click in it.
      */
-    public static function linkCLicked(string $campaignHash, string $url): int
+    public static function linkCLicked(string $campaignHash, string $url, string $subscriberHash): array
     {
         $campaign = self::getCampaignByHash($campaignHash);
 
         if (!$campaign) {
             Logs::addLog('Campaign not found', 'Campaign not found', ['campaignHash' => $campaignHash, 'url' => $url]);
-            return 0;
+            return ['found' => false, 'firstInCampaign' => false];
         }
 
         $currentCountTotal = ( int )$campaign->linksClickedTotal ?? 0;
         update_post_meta($campaign->id, 'linksClickedTotal', $currentCountTotal + 1);
 
-        // lets check if visit is in session already
-        // check if session started
-        if (!session_id() && !headers_sent()) {
-            session_start();
-        }
-
-        // Track unique user clicks (once per subscriber per campaign)
-        $isNewUser = !isset($_SESSION['campaignHash']) || !isset($_SESSION['subscriberHash']);
-        if ($isNewUser) {
+        $firstInCampaign = self::markOnce($campaign->id, self::CLICKED_BY_META, $subscriberHash);
+        if ($firstInCampaign) {
             $currentUniqueUsers = ( int )$campaign->uniqueUserClicks ?? 0;
             update_post_meta($campaign->id, 'uniqueUserClicks', $currentUniqueUsers + 1);
         }
 
-        if (isset($_SESSION['campaignHash']) && isset($_SESSION['subscriberHash']) && isset($_SESSION[$url])) {
-            return (int)$campaign->linksClicked;
+        if (!self::markOnce($campaign->id, self::CLICKED_LINK_META, md5($subscriberHash . '|' . $url))) {
+            return ['found' => true, 'firstInCampaign' => $firstInCampaign];
         }
 
         $currentCount = ( int )$campaign->linksClicked ?? 0;
-        $newCount = $currentCount + 1;
-        update_post_meta($campaign->id, 'linksClicked', $newCount);
+        update_post_meta($campaign->id, 'linksClicked', $currentCount + 1);
 
         $links = $campaign->links;
         if (isset($links[$url])) {
@@ -857,7 +1226,32 @@ class Campaigns
 
         add_post_meta($campaign->id, 'click_time', time(), false);
 
-        return $newCount;
+        return ['found' => true, 'firstInCampaign' => $firstInCampaign];
+    }
+
+    /**
+     * Adds $value under $key on the campaign unless it is already there.
+     *
+     * @return bool True when it was not there before (the first time).
+     */
+    private static function markOnce(int $campaignPostId, string $key, string $value): bool
+    {
+        global $wpdb;
+
+        $seen = $wpdb->get_var($wpdb->prepare(
+            "SELECT 1 FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s AND meta_value = %s LIMIT 1",
+            $campaignPostId,
+            $key,
+            $value
+        ));
+
+        if ($seen) {
+            return false;
+        }
+
+        add_post_meta($campaignPostId, $key, $value, false);
+
+        return true;
     }
 
     /**
@@ -866,14 +1260,14 @@ class Campaigns
      * @param int $campaignPostId Campaign post ID.
      * @return array Map of weekday name to click count.
      */
-    public static function getClickTimesByDayOfWeek(int $campaignPostId): array
+    public static function getClickTimesByDayOfWeek(int $campaignPostId, int $from = 0, int $to = 0): array
     {
         $campaign = self::getCampaignById($campaignPostId);
         if (!$campaign) {
             return [];
         }
 
-        $clickTimes = get_post_meta($campaign->id, 'click_time', false);
+        $clickTimes = self::timesWithin(get_post_meta($campaign->id, 'click_time', false), $from, $to);
 
         if (empty($clickTimes)) {
             return [
@@ -948,14 +1342,14 @@ class Campaigns
      * @param int $campaignPostId Campaign post ID.
      * @return array Map of hour integer to click count.
      */
-    public static function getClickTimesByHourOfDay(int $campaignPostId): array
+    public static function getClickTimesByHourOfDay(int $campaignPostId, int $from = 0, int $to = 0): array
     {
         $campaign = self::getCampaignById($campaignPostId);
         if (!$campaign) {
             return [];
         }
 
-        $clickTimes = get_post_meta($campaign->id, 'click_time', false);
+        $clickTimes = self::timesWithin(get_post_meta($campaign->id, 'click_time', false), $from, $to);
 
 
         if (empty($clickTimes)) {
@@ -1017,14 +1411,14 @@ class Campaigns
      * @param int $campaignPostId Campaign post ID.
      * @return array Map of hour integer to open count.
      */
-    public static function getOpenTimesByHourOfDay(int $campaignPostId): array
+    public static function getOpenTimesByHourOfDay(int $campaignPostId, int $from = 0, int $to = 0): array
     {
         $hourStats = [];
         for ($i = 0; $i < 24; $i++) {
             $hourStats[$i] = 0;
         }
 
-        $openTimes = get_post_meta($campaignPostId, 'open_time', false);
+        $openTimes = self::timesWithin(get_post_meta($campaignPostId, 'open_time', false), $from, $to);
         foreach ($openTimes as $timestamp) {
             $hour = (int) date('G', (int) $timestamp);
             if (isset($hourStats[$hour])) {
@@ -1041,7 +1435,7 @@ class Campaigns
      * @param int $campaignPostId Campaign post ID.
      * @return array Map of weekday name to open count.
      */
-    public static function getOpenTimesByDayOfWeek(int $campaignPostId): array
+    public static function getOpenTimesByDayOfWeek(int $campaignPostId, int $from = 0, int $to = 0): array
     {
         $dayStats = [
             'Monday'    => 0,
@@ -1053,7 +1447,7 @@ class Campaigns
             'Sunday'    => 0,
         ];
 
-        $openTimes = get_post_meta($campaignPostId, 'open_time', false);
+        $openTimes = self::timesWithin(get_post_meta($campaignPostId, 'open_time', false), $from, $to);
         foreach ($openTimes as $timestamp) {
             $dayOfWeek = date('l', (int) $timestamp);
             if (isset($dayStats[$dayOfWeek])) {
@@ -1188,6 +1582,8 @@ class Campaigns
     {
         self::campaignStart($campaignPostId);
         update_post_meta($campaignPostId, 'backgroundStarted', time());
+        delete_post_meta($campaignPostId, CronSend::LAST_ACTIVITY_META);
+        delete_post_meta($campaignPostId, CronSend::STALL_REPORTED_META);
         $campaign = self::getCampaignById($campaignPostId);
         if ($campaign) {
             update_post_meta($campaignPostId, 'totalSubscribers', self::countUniqueSubscribers($campaign));
@@ -1202,6 +1598,8 @@ class Campaigns
     public static function backgroundSendStop(int $campaignPostId): void
     {
         delete_post_meta($campaignPostId, 'backgroundStarted');
+        delete_post_meta($campaignPostId, CronSend::LAST_ACTIVITY_META);
+        delete_post_meta($campaignPostId, CronSend::STALL_REPORTED_META);
     }
 
     /**
@@ -1212,6 +1610,13 @@ class Campaigns
     public static function campaignFinish(int $campaignPostId): void
     {
         update_post_meta($campaignPostId, 'campaignFinished', time());
+
+        /**
+         * Fires when a campaign's send is over, however it was started.
+         *
+         * @param int $campaignPostId The campaign that finished.
+         */
+        do_action('mawiblah_campaign_finished', $campaignPostId);
     }
 
     /**
@@ -1231,6 +1636,8 @@ class Campaigns
         update_post_meta($campaignPostId, 'linksClicked', 0);
         update_post_meta($campaignPostId, 'linksClickedTotal', 0);
         update_post_meta($campaignPostId, 'uniqueUserClicks', 0);
+        delete_post_meta($campaignPostId, self::CLICKED_BY_META);
+        delete_post_meta($campaignPostId, self::CLICKED_LINK_META);
     }
 
     /**
@@ -1319,7 +1726,8 @@ class Campaigns
             $failed[] = round($failedCount/$total*100,2);
             $uniqueUsers[] = round($uniqueUsersCount/$total*100,2);
             $linksClicked[] = round($linksClickedCount/($totalLinksCount*$total)*100,2);
-            $emailsOpened[] = round($emailsOpenedCount / ($sentCount === 0 ? 1 : $sentCount) * 100, 2);
+            // The counters come out of post meta as strings, and "0" === 0 is false.
+            $emailsOpened[] = round($emailsOpenedCount / max(1, (int) $sentCount) * 100, 2);
         }
 
         return [

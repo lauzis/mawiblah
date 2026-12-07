@@ -4,6 +4,20 @@ namespace Mawiblah;
 
 class ShortCodes
 {
+    /** Campaign being rendered, set for the duration of a template's shortcode pass. */
+    private static ?object $campaign = null;
+
+    /**
+     * Sets (or clears, with null) the campaign that [mawiblah_title] and [mawiblah_content]
+     * read from. The email template is rendered outside the loop, so without this the
+     * shortcodes would fall back to the global post.
+     *
+     * @param object|null $campaign Campaign object with meta attached, or null to clear.
+     */
+    public static function setCampaign(?object $campaign): void
+    {
+        self::$campaign = $campaign;
+    }
 
     /** Registers all Mawiblah shortcodes with WordPress. */
     public static function register()
@@ -32,9 +46,18 @@ class ShortCodes
         add_shortcode('mawiblah_new_posts_since_last_sent', [ShortCodes::class, 'weHaveNewPostsSinceLastSentOut']);
     }
 
-    /** Returns the current post title, falling back to a month-based default. */
+    /** Returns the campaign title, then the current post title, then a month-based default. */
     public static function title()
     {
+        if (self::$campaign) {
+            $title = self::$campaign->contentTitle ?? '';
+            if (!$title) {
+                $title = self::$campaign->post_title ?? '';
+            }
+            if ($title) {
+                return $title;
+            }
+        }
         $title = get_the_title();
         if ($title) {
             return $title;
@@ -42,9 +65,15 @@ class ShortCodes
         return sprintf(__('Summary for the %s', 'mawiblah'), date("F"));
     }
 
-    /** Returns the current post content, falling back to a default monthly newsletter message. */
+    /** Returns the campaign content, then the current post content, then a default message. */
     public static function content()
     {
+        if (self::$campaign) {
+            $content = self::$campaign->post_content ?? '';
+            if ($content) {
+                return $content;
+            }
+        }
         $content = get_the_content();
         if ($content) {
             return $content;
@@ -162,8 +191,11 @@ class ShortCodes
         wp_enqueue_style('mawiblah-subscription-form-css', MAWIBLAH_PLUGIN_URL . '/assets/css/subscription-form.css', [], MAWIBLAH_VERSION);
         wp_enqueue_script('mawiblah-subscription-form-js', MAWIBLAH_PLUGIN_URL . '/assets/js/subscription-form.js', [], MAWIBLAH_VERSION, true);
         wp_localize_script('mawiblah-subscription-form-js', 'mawiblahSubscribeFormData', [
-            'restUrl'      => rest_url('mawiblah/v1/subscribe'),
-            'errorMessage' => __('Something went wrong. Please try again.', 'mawiblah'),
+            'restUrl'          => rest_url('mawiblah/v1/subscribe'),
+            'errorMessage'     => __('Something went wrong. Please try again.', 'mawiblah'),
+            // Only reachable with the v2 checkbox, which is the one version
+            // that can be left unanswered.
+            'recaptchaMessage' => __('Please confirm that you are not a robot.', 'mawiblah'),
         ]);
 
         return SubscriptionForm::renderForm($hashes, $options);
@@ -173,36 +205,62 @@ class ShortCodes
      * Send-condition shortcode: returns a non-empty string if any posts were published
      * after the campaign's last send, or empty string if none (→ skip the scheduled send).
      *
-     * Usage: [mawiblah_new_posts_since_last_sent campaign_id="123"]
+     * Usage: [mawiblah_new_posts_since_last_sent campaign_id="123" lang="lv"]
      *
-     * @param array $atts Shortcode attributes; requires 'campaign_id'.
+     * `lang` counts only posts in that language (as WPML has them); left out, empty or
+     * "all", every new post counts. The scheduler passes the campaign's own language
+     * when WPML knows it, so a Latvian campaign is not sent for a Russian-only post.
+     * Without WPML no post has a language to compare, and every new post counts.
+     *
+     * @param array $atts Shortcode attributes; requires 'campaign_id', optional 'lang'.
      * @return string Non-empty string when new posts exist, empty string otherwise.
      */
     public static function weHaveNewPostsSinceLastSentOut($atts): string
     {
-        $atts = shortcode_atts(['campaign_id' => 0], $atts, 'mawiblah_new_posts_since_last_sent');
+        $atts = shortcode_atts(['campaign_id' => 0, 'lang' => ''], $atts, 'mawiblah_new_posts_since_last_sent');
 
         $campaignId = (int) $atts['campaign_id'];
         if (!$campaignId) {
             return '';
         }
 
-        $campaign = Campaigns::getCampaignById($campaignId);
-        if (!$campaign || empty($campaign->campaignFinished)) {
+        // A scheduled campaign is sent as run campaigns of its own, so its last send
+        // is the newest of theirs, not its own campaignFinished.
+        $lastFinished = Campaigns::lastFinished($campaignId);
+        if (!$lastFinished) {
             // No previous send recorded — allow the send so the first occurrence always goes out.
             return 'yes';
         }
 
-        $since = date('Y-m-d H:i:s', (int) $campaign->campaignFinished);
+        $since = date('Y-m-d H:i:s', $lastFinished);
+        $lang = strtolower(sanitize_key((string) $atts['lang']));
+        if ($lang === 'all') {
+            $lang = '';
+        }
 
-        $posts = get_posts([
-            'post_type'      => 'post',
-            'post_status'    => 'publish',
-            'posts_per_page' => 1,
-            'date_query'     => [['after' => $since, 'inclusive' => false]],
+        // All languages here (get_posts() suppresses WPML's filter); the language is
+        // compared per post below, which does not depend on the request's language.
+        $postIds = get_posts([
+            'post_type'        => 'post',
+            'post_status'      => 'publish',
+            'posts_per_page'   => $lang === '' ? 1 : 200,
+            'fields'           => 'ids',
+            'suppress_filters' => true,
+            'date_query'       => [['after' => $since, 'inclusive' => false]],
         ]);
 
-        return !empty($posts) ? 'yes' : '';
+        foreach ($postIds as $postId) {
+            if ($lang === '') {
+                return 'yes';
+            }
+
+            $postLang = apply_filters('wpml_element_language_code', null, ['element_id' => (int) $postId, 'element_type' => 'post']);
+            if (!$postLang || $postLang === $lang) {
+                return 'yes';
+            }
+        }
+
+        return '';
     }
 
     /** Returns an unsubscribe anchor tag with subscriber and campaign tracking parameters pre-filled as template placeholders. */

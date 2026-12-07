@@ -3,8 +3,8 @@ Contributors: lauzis
 Tags: email, newsletter, marketing, mailchimp alternative, subscribers
 Requires at least: 5.0
 Tested up to: 6.9
-Stable tag: 1.0.36
-Requires PHP: 8.0
+Stable tag: 1.1.13
+Requires PHP: 8.2
 License: GPLv3
 License URI: http://www.gnu.org/licenses/gpl.html
 
@@ -22,11 +22,14 @@ It is not suited for sending out 100k emails. It sends "individual" emails via W
 *   Audience management via WordPress taxonomy (manual or Gravity Forms).
 *   Shortcode-based email template generation.
 *   Unsubscribe functionality (including import from Mailchimp).
-*   Tracks campaign clicks (total and unique per session).
-*   Tracks click timing for optimization.
-*   Action logging.
+*   Background sending through WP-Cron in batches.
+*   Scheduler: once, daily, weekly or monthly sends with send conditions, test runs to testers, a test e-mail to any address, next-send text changes and a run history.
+*   Bounced e-mails read from the bounce mailbox over IMAP.
+*   Tracks campaign clicks (total and unique per subscriber), click timing, and optionally opens.
+*   Action logging to files, errors to Slack.
 *   Detailed statistics dashboard (Subscriber growth, Activity rating, etc.).
-*   Native subscription form (shortcode & Gutenberg block) with honeypot + optional reCAPTCHA v3 spam protection.
+*   Native subscription form (shortcode & Gutenberg block) with honeypot + optional reCAPTCHA v2 or v3 spam protection.
+*   Subscriber-facing texts in Latvian, Russian and Spanish.
 *   RFC 8058 List-Unsubscribe headers on campaign emails for one-click unsubscribe in Gmail and other modern mail clients.
 
 **Who is it for?**
@@ -69,6 +72,136 @@ Technically yes, but it is not recommended. The plugin sends emails individually
 
 == Changelog ==
 
+= 1.1.13 =
+*   New: "Send test e-mail" on a schedule's edit screen sends the next send's letter, with its "Next send only" changes, to any one address (the site admin's by default). Nothing about the schedule, the campaign or the address's real send changes.
+*   Fix: open tracking could not be switched on. Since 1.0.40 the "Enable open tracking" setting offered the reCAPTCHA choices (Disabled / v2 / v3) instead of Disabled / Enabled, and anything but "enabled" reads as off.
+*   Tests: the subscription form tests sign their audience lists like the rendered form and pass again; a new test checks an unsigned list is refused.
+*   Docs: the documentation, Help page and developer notes brought up to date: every REST route, the developer hooks, all shipped shortcodes, the reCAPTCHA v2/v3 and logging settings, PHP 8.2, and the changelog entries this file was missing.
+
+= 1.1.12 =
+*   Change: the "new posts since last sent" send condition counts only posts in the campaign's language (WPML); the scheduler passes it as lang="..". Without a language every new post counts.
+*   Fix: a test e-mail no longer counts as an interaction for the do-not-disturb rule, so a tester is not skipped in the real send after a manual test.
+
+= 1.1.11 =
+*   Campaign Statistics of a scheduled campaign show each send on its own, newest first: the send on the page open, earlier ones folded underneath. Sends from before each send had its own campaign are split by date.
+
+= 1.1.10 =
+*   "Next send only" fields start as the campaign's text, ready to edit, with a reset button each. Text left as the campaign has it is not saved as a change.
+
+= 1.1.9 =
+*   Change: each scheduled send is a campaign of its own (a copy of the schedule's campaign, titled with the send date), so every send keeps its own counts, clicks and stats instead of overwriting the previous one's.
+*   New: "Next send only" on a schedule replaces the subject, content title and content of the next send and its test run, then clears itself. The campaign is not changed.
+*   New: a scheduled test run. A schedule can send the campaign in test mode to its testers a set number of days before each send (default on, 1 day); the subject is prefixed with "[Test]".
+*   The test run does not touch counters, send state or the testers' do-not-disturb window, so testers still get the real send.
+*   Test runs are listed in the schedule history; the history keeps 50 entries.
+*   Fix: a finished send closes its history entry even when a test run was recorded above it.
+
+= 1.1.8 =
+*   Changed: click tracking no longer uses a PHP session. Who clicked what is kept on the campaign, so unique clicks count once per subscriber on any device, and tracked pages are no longer kept out of a page cache by a session cookie.
+*   New: a schedule can send a test run to the campaign's testers a set number of days before each send (on by default, 1 day), with "[Test]" before the subject. It leaves counters, send state and the do-not-disturb window alone, and appears in the schedule's history.
+
+= 1.1.7 =
+*   Security: the public subscribe route accepts only an audience list signed when the form was rendered, and never adds the Unsubed audience.
+*   Security: the unsubscribe page shows its confirmation only when the link's subscriber hash matches the address, so it no longer tells whether an address is on the list. New subscriber and audience hashes and unsubscribe tokens are random; existing links keep working.
+
+= 1.1.6 =
+*   Fixed: a background send could stop halfway for good when a concurrent cron run overwrote the queued next batch. A send started, not finished and idle for 10 minutes is now resumed by the scheduler check.
+
+= 1.1.5 =
+*   Fixed: a campaign's own title and content never reached the letter: the template's shortcodes ran before the campaign was attached, so [mawiblah_title] and [mawiblah_content] printed their fallbacks.
+
+= 1.1.4 =
+*   New: a switched-off mailbox ("Inactive user", x.2.1) is its own bounce type, Inactive. The Type filter reads Hard, Inactive, Over quota, Soft, Spam.
+
+= 1.1.3 =
+*   New: over-quota bounces (x.2.2, "mailbox full") are their own type, Over quota. Bounces::reclassify() relabels stored bounces with the current rules.
+
+= 1.1.2 =
+*   New: spam rejections (5.7.x, or a diagnostic naming spam) are their own bounce type, and a Type filter with counts sits above the Bounced Emails list.
+
+= 1.1.1 =
+*   Changed: a bounce is decided with Count as failure, Move to Failing Email or Dismiss, per row or in bulk, instead of an Approve whose effect depended on its type.
+
+= 1.1.0 =
+*   New: Bounced Emails. Mawiblah reads the bounce mailbox over IMAP every hour, holds each delivery report for a decision and applies it to the subscriber.
+*   New: campaign e-mails carry X-Mawiblah-Campaign and X-Mawiblah-Subscriber headers (hashes), so a bounce names its campaign and subscriber.
+*   Security: the mailbox password is stored encrypted with a key from the wp-config.php salts; MAWIBLAH_BOUNCE_PASS keeps it out of the database.
+*   Changed: the Settings page is split into tabs: Sending, Failing Email, Bounced Emails, Subscription Form, Open Tracking and Logging.
+*   Requires PHP 8.2 (the IMAP client does not need PHP's imap extension).
+
+= 1.0.55 =
+*   Fixed: logs are written to {uploads}/mawiblah/logs-{random}/ instead of another plugin's {uploads}/gae-logs/; existing Mawiblah logs are moved.
+*   Security: the log directory name carries a random token, so log files holding addresses cannot be downloaded by guessing the date.
+
+= 1.0.54 =
+*   Changed: a tester in test mode gets the test e-mail even inside the do-not-disturb window; the send screen and the log say so.
+
+= 1.0.53 =
+*   Fixed: the edit screen of a campaign that finished with no e-mail sent ended in a DivisionByZeroError.
+
+= 1.0.52 =
+*   Fixed: a send condition entered as a whole shortcode, or one that is not a registered shortcode, could never stop a send. The field is validated on save and stores the name only.
+
+= 1.0.51 =
+*   New: Scheduled Send Condition self-test, and the condition's answer is logged either way.
+*   New: mawiblah_recaptcha_pre_verify filter. Fixed: the Subscription Form self-test on sites with reCAPTCHA on, and template lookups outside the REST loopback (WP-CLI, cron).
+
+= 1.0.50 =
+*   Fixed: a finished campaign lost its Duplicate button.
+
+= 1.0.49 =
+*   New: a schedule's edit screen shows its history: every occurrence, its timing and counts, and the reason for any that did not send.
+*   New: mawiblah_campaign_finished action.
+
+= 1.0.48 =
+*   Fixed: skipping a subscriber for do-not-disturb restarted their window, so a quiet subscriber could never leave it. The batch log now says why each subscriber was skipped.
+
+= 1.0.47 =
+*   Fixed: dashicons in the start page's buttons sat above their labels.
+
+= 1.0.46 =
+*   Fixed: the CSV import's file button matches the admin buttons.
+
+= 1.0.45 =
+*   New: daily schedules. Fixed: an unknown schedule type is refused instead of stored.
+
+= 1.0.44 =
+*   New: per-schedule do-not-disturb override. Tick the checkbox on a schedule and set your own threshold in seconds; the send that schedule starts uses it instead of the global setting. 0 means send regardless of when the subscriber was last contacted.
+*   The override applies only to the run the schedule started — `SchedulerCron` writes it to the campaign and `CronSend` removes it when the send finishes, so manual and browser-driven sends keep using the global setting.
+*   Switching the override off falls straight back to the global threshold on the next occurrence; no stale value is carried over.
+*   New: PHPUnit coverage and a Tests page scenario for the override's storage, resolution order and cleanup.
+
+= 1.0.43 =
+*   New: `email_templates/mawiblah-all-variables-test.html` — a diagnostic letter carrying every supported variable once (all built-in `mawiblah_` shortcodes and all six placeholders), each named by a marker so an unreplaced one identifies itself. It appears in the campaign template selector.
+*   Note: the default newsletter template is unchanged — it already renders the latest 3 articles — and is now covered by tests that fail if that stops being true.
+*   New: PHPUnit coverage for the shipped templates: discovery, a full render with no variable left behind, and a faked send that inspects the letter `wp_mail()` was handed, headers included.
+*   New: PHPUnit coverage for recurring schedules — a weekly or monthly send re-renders with content published since the last send; a one-off send, or `rerender_on_recurring` off, keeps its snapshot.
+*   New: Tests page scenario "Default Email Templates" runs the same checks in the browser.
+*   Fixed: a subscriber in no audience crashed `Subscribers::isTester()` and with it the `/send-email` route — `$subscriber->audiences` is now always a list.
+*   Fixed: `composer test` could not run at all. PHPUnit is pinned to `^9.6` and the required PHPUnit Polyfills are now declared.
+
+= 1.0.42 =
+*   Removed: `[gdlnks_newsletter_title]` and `[gdlnks_newsletter_content]`. They were never shortcodes — just two hardcoded `str_replace` calls named after one site's theme. The bundled template does not use them, so a default install is unaffected.
+*   Fixed: `[mawiblah_title]` and `[mawiblah_content]` now render the campaign being sent instead of falling back to the month-name default, since an email template is rendered outside the WordPress loop.
+*   Migration: a custom template still using the old tags will print them literally — replace them with `[mawiblah_title]` and `[mawiblah_content]`.
+*   Docs: any shortcode registered in WordPress works in an email template and in the campaign content; the built-in `mawiblah_` ones are examples, not a fixed list.
+
+= 1.0.41 =
+*   Fixed: a scheduled campaign sent once and never again: a leftover backgroundStarted flag made every later occurrence look like a send still running.
+
+= 1.0.40 =
+*   New: the subscription form's reCAPTCHA is Disabled / v2 / v3. The stored "enabled" is migrated to v3.
+
+= 1.0.39 =
+*   New: a theme can provide resubscribe-confirm.html to style the subscription confirmation letter, with {{confirm_url}}, {{site_name}} and {{subscriber_email}}.
+
+= 1.0.38 =
+*   Fixed: subscriber audiences were public. `register_taxonomy()` defaults `public` to true and the arguments never said otherwise, so every audience had a front-end archive at `/subscriber-category/<slug>/` — a page describing how the site segments the people who signed up to it. An SEO plugin was duly listing nine of them in the sitemap. The taxonomy is now `public => false` with no rewrite; it stays exactly as visible in wp-admin as it was.
+*   Anyone upgrading should visit Settings → Permalinks once, or otherwise flush rewrite rules, to drop the old `/subscriber-category/` routes.
+
+= 1.0.37 =
+*   New: everything a subscriber reads is translated into Latvian, Russian and Spanish — the subscription form and its confirmation mail, the whole unsubscribe flow, and the headings the newsletter shortcode writes into a campaign. 31 strings, carried in the plugin's own languages/ folder under the text domain it already loads, so no translation plugin is required. The admin screens stay in English.
+
 = 1.0.36 =
 *   New: "Send a test message" button beside the Slack webhook field. It posts to whatever is in the field, saved or not, waits for Slack's answer and reports it — ordinary log traffic is fire-and-forget, so a bad webhook otherwise fails silently.
 *   New: the Tests page's Logging scenario now also posts to Slack when a webhook is configured, and says so when one is not. It runs whether or not file logging is on, since errors reach Slack either way.
@@ -81,6 +214,12 @@ Technically yes, but it is not recommended. The plugin sends emails individually
 *   Note: sending is fire-and-forget, so a campaign send never waits on Slack; a webhook Slack rejects therefore fails quietly. Only https:// URLs are used, since the webhook URL is itself a credential.
 *   Note: "Every log entry" means one HTTP request per entry and Slack allows roughly one message a second per webhook — leave it on Errors only during a campaign send.
 *   Changed: the bundled shared library (wp-plugin-packages) updated to 1.15.0.
+
+= 1.0.30 - 1.0.34 =
+*   Fixed: every POST on the site could fail with "The link you followed has expired": the settings nonce was checked on any request, not only on Mawiblah's settings page.
+*   Changed: settings page, logging and the setup notice moved onto the shared lauzis/wp-plugin-packages (Carbon Fields settings); the legacy enable-db-log logging value is normalised on upgrade.
+*   New: the plugin version is shown in the admin footer.
+*   Fixed: the Settings menu icon and the Tests page after the move.
 
 = 1.0.29 =
 *   New: `send_condition_shortcode` per-campaign field — enter a shortcode name and the scheduler will call it (with `campaign_id` attribute) before each scheduled send. Empty output skips the send and logs the reason; non-empty output proceeds normally.

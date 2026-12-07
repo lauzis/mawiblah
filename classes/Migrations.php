@@ -42,6 +42,35 @@ class Migrations
             self::migrateTo1032();
             update_option('mawiblah_db_version', '1.0.32');
         }
+
+        if (version_compare($currentVersion, '1.0.40', '<')) {
+            self::migrateTo1040();
+            update_option('mawiblah_db_version', '1.0.40');
+        }
+
+        if (version_compare($currentVersion, '1.0.55', '<')) {
+            self::migrateTo1055();
+            update_option('mawiblah_db_version', '1.0.55');
+        }
+
+        if (version_compare($currentVersion, '1.1.0', '<')) {
+            Bounces::install();
+            update_option('mawiblah_db_version', '1.1.0');
+        }
+
+        // Adds the bounce table's resolution column; dbDelta alters it in place.
+        if (version_compare($currentVersion, '1.1.1', '<')) {
+            Bounces::install();
+            update_option('mawiblah_db_version', '1.1.1');
+        }
+
+        // Spam rejections (5.7.x, 1.1.2), full mailboxes (x.2.2, 1.1.3) and
+        // disabled ones (x.2.1, 1.1.4) were recorded as hard or soft bounces
+        // until each got a kind of its own.
+        if (version_compare($currentVersion, '1.1.4', '<')) {
+            Bounces::reclassify();
+            update_option('mawiblah_db_version', '1.1.4');
+        }
     }
 
     /**
@@ -55,6 +84,75 @@ class Migrations
         $done = self::migrateTo1021();
         if ($done) {
             update_option('mawiblah_db_version', '1.0.21');
+        }
+    }
+
+    /**
+     * Moves the daily log files out of uploads/gae-logs/ into MAWIBLAH_LOG_PATH.
+     *
+     * From 1.0.9 the log path was one carried over from Google Analytics Events, and
+     * it is still that plugin's own log directory -- Mawiblah's files sat next to its
+     * gae-*.log files. Only mawiblah-*.log files move; the directory and everything
+     * else in it are left alone.
+     *
+     * A file that cannot be moved stays where it is and is reported through
+     * addError(), which reaches PHP's error_log even with logging switched off.
+     *
+     * @return void
+     */
+    private static function migrateTo1055(): void
+    {
+        $legacyDir = str_replace('\\', '/', wp_upload_dir()['basedir']) . '/gae-logs/';
+        $files     = glob($legacyDir . 'mawiblah-*.log') ?: [];
+
+        if (!$files) {
+            return;
+        }
+
+        wp_mkdir_p(MAWIBLAH_LOG_PATH);
+
+        $moved = 0;
+
+        foreach ($files as $file) {
+            $target = MAWIBLAH_LOG_PATH . basename($file);
+
+            // Whatever was logged to the new directory before this ran is newer
+            // than the old file, so the old lines go first.
+            if (file_exists($target)) {
+                $ok = false !== file_put_contents($target, file_get_contents($file) . file_get_contents($target), LOCK_EX)
+                    && unlink($file);
+            } else {
+                $ok = rename($file, $target);
+            }
+
+            if ($ok) {
+                $moved++;
+            } else {
+                Logs::addError('migration', 'Could not move a log file out of uploads/gae-logs/.', ['file' => $file, 'target' => $target]);
+            }
+        }
+
+        Logs::addLog('migration', 'Moved log files out of uploads/gae-logs/.', ['moved' => $moved, 'dir' => MAWIBLAH_LOG_PATH]);
+    }
+
+    /**
+     * Names the reCAPTCHA version an install had already chosen.
+     *
+     * The setting was Disabled/Enabled while v3 was the only version on offer.
+     * It is now Disabled/v2/v3, and Carbon Fields validates a select against
+     * its declared options and silently returns the default for anything else
+     * -- so an install left holding 'enabled' would have read as *disabled* and
+     * quietly stopped checking anything. Same trap as 1.0.32, same fix.
+     *
+     * @return void
+     */
+    private static function migrateTo1040(): void
+    {
+        foreach (['_mawiblah-recaptcha-enabled', 'mawiblah-recaptcha-enabled'] as $key) {
+            if ('enabled' === get_option($key, null)) {
+                update_option($key, 'v3');
+                Logs::addLog('migration', 'Named the reCAPTCHA version as v3.', ['option' => $key]);
+            }
         }
     }
 

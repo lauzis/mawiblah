@@ -83,10 +83,36 @@ class Logs
      */
     public static function slackTest(string $url = '')
     {
+        if (!class_exists('WpPackages_Registry')) {
+            return 'The shared logging package is not installed on this site. Run "composer install" in the plugin directory.';
+        }
+
         $logger = self::logger();
 
         if (!$logger || !method_exists($logger, 'slackTest')) {
-            return 'The shared logging package is missing or too old.';
+            // Two different numbers, and the difference is the diagnosis. The
+            // library is loaded once per request by whichever plugin reaches it
+            // first, so a sibling that logs during its own bootstrap can lock in
+            // an old copy while a newer one sits installed and merely registered.
+            // Reporting the installed version alone produced the nonsense
+            // "in use is 1.16.0, and Slack needs 1.15.0 or newer".
+            $installed = \WpPackages_Registry::active_version();
+            $running   = defined('\Lauzis\WpPackages\Notices\Assets::VERSION')
+                ? \Lauzis\WpPackages\Notices\Assets::VERSION
+                : 'unknown';
+
+            if ($installed && $running !== $installed && 'unknown' !== $running) {
+                return sprintf(
+                    'Slack needs 1.15.0 or newer of the shared package. %1$s is installed, but %2$s is the copy actually running: something loaded the library before plugins_loaded — a plugin logging during its own bootstrap is the usual cause — and PHP keeps whichever copy got there first. Update every lauzis plugin on this site so no copy older than 1.15.0 is left to win that race.',
+                    $installed,
+                    $running
+                );
+            }
+
+            return sprintf(
+                'The shared logging package running here is %s, and Slack needs 1.15.0 or newer. Run "composer install" for this plugin, and for any other lauzis plugin on the site — the copy that loads first is the one WordPress uses, whichever plugin it belongs to.',
+                'unknown' !== $running ? $running : ($installed ? $installed : 'missing')
+            );
         }
 
         return $logger->slackTest($url);

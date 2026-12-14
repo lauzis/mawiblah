@@ -67,13 +67,19 @@ class ShortCodes
         return sprintf(__('Summary for the %s', 'mawiblah'), date("F"));
     }
 
-    /** Returns the campaign content, then the current post content, then a default message. */
+    /**
+     * Returns the campaign content, then the current post content, then a default message.
+     *
+     * The campaign's text is typed in a plain textarea (the campaign's, or a schedule's
+     * "next send only" one), so its line breaks are turned into paragraphs and <br>:
+     * left as they are, an e-mail shows the whole text as one run-on paragraph.
+     */
     public static function content()
     {
         if (self::$campaign) {
             $content = self::$campaign->post_content ?? '';
             if ($content) {
-                return $content;
+                return wpautop($content);
             }
         }
         $content = get_the_content();

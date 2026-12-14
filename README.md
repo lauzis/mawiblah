@@ -72,6 +72,11 @@ The initial version was built by hand. From version 1.0.9 onward, most changes h
 
 ## Change log
 
+### --- 1.1.16 ---
+- **Fix:** `[mawiblah_content]` runs the campaign's content through `wpautop()`, so the line breaks
+  typed in the campaign's or a schedule's "next send only" textarea become `<p>` and `<br />` in the
+  letter. Before, the e-mail showed the whole text as one paragraph.
+
 ### --- 1.1.15 ---
 - **Fix:** a letter is built in its campaign's language. `Campaigns::inLanguage()` switches the
   translation plugin (`Language::switch_to()`) and the WordPress locale (`switch_to_locale()`) around

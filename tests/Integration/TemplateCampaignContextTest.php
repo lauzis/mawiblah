@@ -114,4 +114,16 @@ class TemplateCampaignContextTest extends WP_UnitTestCase
 
         $this->assertSame(404, $response->get_status());
     }
+
+    public function test_line_breaks_in_the_content_become_paragraphs(): void
+    {
+        $id = Campaigns::addCampaign('PHPUnit line breaks', 'Subject', 'Title', "Pirmā rinda.\nOtrā rinda.\n\nJauna rindkopa.", [], self::TEMPLATE);
+
+        $html = Templates::renderWithCampaign('[mawiblah_content]', $id);
+
+        $this->assertStringContainsString("<p>Pirmā rinda.<br />\nOtrā rinda.</p>", $html);
+        $this->assertStringContainsString('<p>Jauna rindkopa.</p>', $html);
+
+        Campaigns::deleteCampaign($id);
+    }
 }

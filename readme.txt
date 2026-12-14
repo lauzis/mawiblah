@@ -3,7 +3,7 @@ Contributors: lauzis
 Tags: email, newsletter, marketing, mailchimp alternative, subscribers
 Requires at least: 5.0
 Tested up to: 6.9
-Stable tag: 1.1.15
+Stable tag: 1.1.16
 Requires PHP: 8.2
 License: GPLv3
 License URI: http://www.gnu.org/licenses/gpl.html
@@ -71,6 +71,9 @@ Technically yes, but it is not recommended. The plugin sends emails individually
 8. MVP version
 
 == Changelog ==
+
+= 1.1.16 =
+*   Fix: line breaks in a campaign's content (and in a schedule's "next send only" content) become paragraphs and line breaks in the letter, instead of one run-on paragraph.
 
 = 1.1.15 =
 *   Fix: a letter is built in its campaign's language -- the translation plugin's current language and the WordPress locale -- however the send was started. A "Send test e-mail" from an admin screen in English sent a Latvian campaign with English headings and English articles.

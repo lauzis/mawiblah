@@ -72,6 +72,14 @@ The initial version was built by hand. From version 1.0.9 onward, most changes h
 
 ## Change log
 
+### --- 1.1.17 ---
+- **Fix:** with Polylang, `Campaigns::inLanguage()` did not take in an admin send. `switch_to_locale()`
+  only accepts installed language packs, and Polylang's `lv_LV` is not one (WordPress's is `lv`):
+  `Campaigns::addTranslationLocales()` adds the translation plugin's locales to the list the locale
+  switcher reads (only before `after_setup_theme`). And Polylang filters queries by its current language
+  only on the public site, not in the REST template loopback: while a letter is built, queries for
+  translated post types get `lang` set to the campaign's language.
+
 ### --- 1.1.16 ---
 - **Fix:** `[mawiblah_content]` runs the campaign's content through `wpautop()`, so the line breaks
   typed in the campaign's or a schedule's "next send only" textarea become `<p>` and `<br />` in the

@@ -3,14 +3,14 @@
  * Plugin Name: Mawiblah
  * Plugin URI: https://github.com/lauzis/
  * Description: Fff-ine, will build my own mailchimp... with blackjack and hookers.
- * Version: 1.1.16
+ * Version: 1.1.17
  * Author: Aivars Lauzis
  * Author URI: https://github.com/lauzis/
  * License: GPL3 - http://www.gnu.org/licenses/gpl.html
  * Requires PHP: 8.2
  */
 
-define('MAWIBLAH_VERSION_BASE', '1.1.16');
+define('MAWIBLAH_VERSION_BASE', '1.1.17');
 if (!defined('MAWIBLAH_VERSION')) {
     define('MAWIBLAH_VERSION', MAWIBLAH_VERSION_BASE);
 }
@@ -102,6 +102,14 @@ add_action('after_setup_theme', static function (): void {
         \Carbon_Fields\Carbon_Fields::boot();
     }
 });
+
+// A letter is built in its campaign's language with switch_to_locale(), which only
+// takes the locales WordPress has language packs for -- and a translation plugin's
+// can differ (Polylang's Latvian is lv_LV, WordPress's pack is lv), so the switch
+// was refused and the letter kept the editor's English. The switcher reads its list
+// once, before after_setup_theme; the translation plugin's locales are added only
+// then, so the Site Language menus later on still list just what is installed.
+add_filter('get_available_languages', ['\Mawiblah\Campaigns', 'addTranslationLocales']);
 
 add_action('carbon_fields_register_fields', ['\Mawiblah\Settings', 'registerFields']);
 

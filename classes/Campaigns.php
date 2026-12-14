@@ -499,6 +499,32 @@ class Campaigns
     }
 
     /**
+     * The get_available_languages filter: the translation plugin's locales join the
+     * installed ones while WordPress's locale switcher reads its list (before
+     * after_setup_theme), so inLanguage() can switch to them. Later callers -- the
+     * Site Language menus -- get the list unchanged.
+     *
+     * @param string[] $languages Installed locales.
+     * @return string[]
+     */
+    public static function addTranslationLocales($languages): array
+    {
+        $languages = (array) $languages;
+        if (did_action('after_setup_theme')) {
+            return $languages;
+        }
+
+        foreach (Language::languages() as $language) {
+            $locale = (string) ($language['locale'] ?? '');
+            if ($locale !== '' && $locale !== 'en_US' && !in_array($locale, $languages, true)) {
+                $languages[] = $locale;
+            }
+        }
+
+        return $languages;
+    }
+
+    /**
      * Runs $render in the campaign's language: the translation plugin's current
      * language (which posts the queries find, their links) and the WordPress
      * locale (translated strings). Without it a letter is built in whatever
@@ -522,9 +548,28 @@ class Campaigns
         $locale   = Language::locale_for($language);
         $localed  = $locale !== '' && function_exists('switch_to_locale') && switch_to_locale($locale);
 
+        // Polylang filters a query by its current language only on the public site.
+        // In a REST request -- the template loopback an admin send goes through --
+        // or on an admin screen it does not, and the letter listed articles in every
+        // language. A query for translated posts is told the language outright.
+        $byLanguage = static function (\WP_Query $query) use ($language): void {
+            if (!function_exists('pll_is_translated_post_type') || (string) $query->get('lang') !== '') {
+                return;
+            }
+            $types = (array) ($query->get('post_type') ?: 'post');
+            foreach ($types as $type) {
+                if ($type === 'any' || !pll_is_translated_post_type($type)) {
+                    return;
+                }
+            }
+            $query->set('lang', $language);
+        };
+        add_action('pre_get_posts', $byLanguage);
+
         try {
             return $render();
         } finally {
+            remove_action('pre_get_posts', $byLanguage);
             if ($localed) {
                 restore_previous_locale();
             }

@@ -3,7 +3,7 @@ Contributors: lauzis
 Tags: email, newsletter, marketing, mailchimp alternative, subscribers
 Requires at least: 5.0
 Tested up to: 6.9
-Stable tag: 1.1.17
+Stable tag: 1.1.18
 Requires PHP: 8.2
 License: GPLv3
 License URI: http://www.gnu.org/licenses/gpl.html
@@ -71,6 +71,9 @@ Technically yes, but it is not recommended. The plugin sends emails individually
 8. MVP version
 
 == Changelog ==
+
+= 1.1.18 =
+*   New: [mawiblah_subject] puts the campaign's e-mail subject into a template, for its <title>; [mawiblah_subject emoji="0"] leaves the emoji out, which WordPress would otherwise turn into image tags shown as text.
 
 = 1.1.17 =
 *   Fix: with Polylang, a letter sent from an admin screen (a schedule's "Send test e-mail") still came out with English headings and articles in every language. The locale switch was refused (Polylang's lv_LV is not an installed WordPress language pack, lv is), and Polylang does not filter queries by language in REST or admin requests.

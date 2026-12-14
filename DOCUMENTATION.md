@@ -349,6 +349,7 @@ The built-in `mawiblah_` shortcodes are examples rather than the whole vocabular
 |---|---|
 | `[mawiblah_title]` | The campaign's `contentTitle` (falling back to the campaign post title) |
 | `[mawiblah_content]` | The campaign's content |
+| `[mawiblah_subject]` | The campaign's e-mail subject; `emoji="0"` leaves out its emoji (for `<title>`, where WordPress's emoji images would show as text) |
 | `[mawiblah_unsubscribe]` | The unsubscribe link for this recipient |
 | `[mawiblah_logo_src]`, `[mawiblah_logo_alt]` | Site logo image and alt text |
 | `[mawiblah_website_url]` | Site URL |

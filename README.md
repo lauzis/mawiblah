@@ -72,6 +72,11 @@ The initial version was built by hand. From version 1.0.9 onward, most changes h
 
 ## Change log
 
+### --- 1.1.18 ---
+- **New:** `[mawiblah_subject]` -- the campaign's subject, escaped (the site name with no campaign).
+  `emoji="0"` strips the emoji: `wp_staticize_emoji_for_email` turns every emoji in an e-mail into an
+  `<img>`, and inside `<title>` that tag is shown as text.
+
 ### --- 1.1.17 ---
 - **Fix:** with Polylang, `Campaigns::inLanguage()` did not take in an admin send. `switch_to_locale()`
   only accepts installed language packs, and Polylang's `lv_LV` is not one (WordPress's is `lv`):

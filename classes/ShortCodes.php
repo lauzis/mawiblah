@@ -27,6 +27,7 @@ class ShortCodes
         add_shortcode('mawiblah_subscribe_form', [ShortCodes::class, 'subscribeForm']);
         add_shortcode('mawiblah_title', [ShortCodes::class, 'title']);
         add_shortcode('mawiblah_content', [ShortCodes::class, 'content']);
+        add_shortcode('mawiblah_subject', [ShortCodes::class, 'subject']);
 
         add_shortcode('mawiblah_website_url', [ShortCodes::class, 'websiteUrl']);
         add_shortcode('mawiblah_logo_alt', [ShortCodes::class, 'logoAlt']);
@@ -46,6 +47,32 @@ class ShortCodes
         add_shortcode('mawiblah_unsubscribe', [ShortCodes::class, 'unsubscribe']);
 
         add_shortcode('mawiblah_new_posts_since_last_sent', [ShortCodes::class, 'weHaveNewPostsSinceLastSentOut']);
+    }
+
+    /**
+     * The campaign's e-mail subject, escaped; the site name when there is no campaign.
+     *
+     * For the letter's <title>, which some mail apps show as its first line. There
+     * emoji="0" leaves the emoji out: WordPress turns every emoji in an e-mail into
+     * an <img> tag (wp_staticize_emoji_for_email), and a tag inside <title> is shown
+     * as text.
+     *
+     * @param array|string $atts Shortcode attributes: emoji ("1" keeps them, "0" drops them).
+     */
+    public static function subject($atts = []): string
+    {
+        $atts    = shortcode_atts(['emoji' => '1'], (array) $atts, 'mawiblah_subject');
+        $subject = self::$campaign ? (string) (self::$campaign->subject ?? '') : '';
+        if ($subject === '') {
+            $subject = (string) get_bloginfo('name');
+        }
+
+        if ($atts['emoji'] === '0') {
+            $subject = preg_replace('/[\x{1F000}-\x{1FAFF}\x{2600}-\x{27BF}\x{2B00}-\x{2BFF}\x{FE0F}\x{200D}\x{20E3}\x{E0020}-\x{E007F}]/u', '', $subject);
+            $subject = trim(preg_replace('/\s+/u', ' ', $subject));
+        }
+
+        return esc_html($subject);
     }
 
     /** Returns the campaign title, then the current post title, then a month-based default. */

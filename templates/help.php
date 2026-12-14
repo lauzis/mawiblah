@@ -269,6 +269,7 @@ if ( $result['status'] === 'ok' ) {
                 <tbody>
                     <tr><td><code>[mawiblah_title]</code></td><td><?php esc_html_e('The campaign title', 'mawiblah'); ?></td></tr>
                     <tr><td><code>[mawiblah_content]</code></td><td><?php esc_html_e('The campaign content', 'mawiblah'); ?></td></tr>
+                    <tr><td><code>[mawiblah_subject]</code></td><td><?php esc_html_e('The campaign e-mail subject. In the <title>, use [mawiblah_subject emoji="0"]: emoji there show up as image code in some mail apps.', 'mawiblah'); ?></td></tr>
                     <tr><td><code>[mawiblah_unsubscribe]</code></td><td><?php esc_html_e('The unsubscribe link for the recipient', 'mawiblah'); ?></td></tr>
                     <tr><td><code>[mawiblah_logo_src]</code>, <code>[mawiblah_logo_alt]</code></td><td><?php esc_html_e('Site logo image and alt text', 'mawiblah'); ?></td></tr>
                     <tr><td><code>[mawiblah_website_url]</code></td><td><?php esc_html_e('Site URL', 'mawiblah'); ?></td></tr>

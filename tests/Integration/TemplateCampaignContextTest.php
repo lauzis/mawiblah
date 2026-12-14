@@ -126,4 +126,14 @@ class TemplateCampaignContextTest extends WP_UnitTestCase
 
         Campaigns::deleteCampaign($id);
     }
+
+    public function test_the_subject_with_or_without_its_emoji(): void
+    {
+        $id = Campaigns::addCampaign('PHPUnit subject', '🏫🤓 Bezmaksas darbi bērniem 🎄🎅', 'Title', 'Content', [], self::TEMPLATE);
+
+        $this->assertSame('🏫🤓 Bezmaksas darbi bērniem 🎄🎅', Templates::renderWithCampaign('[mawiblah_subject]', $id));
+        $this->assertSame('<title>Bezmaksas darbi bērniem</title>', Templates::renderWithCampaign('<title>[mawiblah_subject emoji="0"]</title>', $id));
+
+        Campaigns::deleteCampaign($id);
+    }
 }

@@ -72,6 +72,15 @@ The initial version was built by hand. From version 1.0.9 onward, most changes h
 
 ## Change log
 
+### --- 1.1.15 ---
+- **Fix:** a letter is built in its campaign's language. `Campaigns::inLanguage()` switches the
+  translation plugin (`Language::switch_to()`) and the WordPress locale (`switch_to_locale()`) around
+  the shortcode render in `Templates::renderWithCampaign()` and `Campaigns::lockTemplate()`, and puts
+  both back. Before, the letter took the request's language: a "Send test e-mail" from an admin screen
+  in English sent a Latvian campaign with English headings and English articles.
+- **Fix:** `Campaigns::language()` falls back to the source campaign (`source_campaign_id`) for a
+  schedule's run copy, which the translation plugin never registered.
+
 ### --- 1.1.14 ---
 - **Change:** works the same with Polylang as with WPML. `Campaigns::language()` and the
   `mawiblah_new_posts_since_last_sent` condition ask the shared `Lauzis\WpPackages\I18n\Language`

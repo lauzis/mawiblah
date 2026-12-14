@@ -3,7 +3,7 @@ Contributors: lauzis
 Tags: email, newsletter, marketing, mailchimp alternative, subscribers
 Requires at least: 5.0
 Tested up to: 6.9
-Stable tag: 1.1.14
+Stable tag: 1.1.15
 Requires PHP: 8.2
 License: GPLv3
 License URI: http://www.gnu.org/licenses/gpl.html
@@ -71,6 +71,10 @@ Technically yes, but it is not recommended. The plugin sends emails individually
 8. MVP version
 
 == Changelog ==
+
+= 1.1.15 =
+*   Fix: a letter is built in its campaign's language -- the translation plugin's current language and the WordPress locale -- however the send was started. A "Send test e-mail" from an admin screen in English sent a Latvian campaign with English headings and English articles.
+*   Fix: a schedule's run campaign takes the language of the campaign it was copied from, for the letter and for the "new posts" condition.
 
 = 1.1.14 =
 *   Change: a campaign's language and the "new posts since last sent" condition work the same with Polylang as with WPML (and with neither): the language is asked of the shared Language class (wp-plugin-packages 1.17), and the condition's post query asks Polylang for every language too.

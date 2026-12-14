@@ -484,7 +484,54 @@ class Campaigns
      */
     public static function language(int $campaignPostId): string
     {
-        return sanitize_key(Language::for_post($campaignPostId, false));
+        $language = sanitize_key(Language::for_post($campaignPostId, false));
+
+        // A schedule's run campaign is a copy the translation plugin never saw;
+        // it speaks the language of the campaign it was copied from.
+        if ($language === '') {
+            $sourceId = (int) get_post_meta($campaignPostId, self::RUN_SOURCE_META, true);
+            if ($sourceId > 0 && $sourceId !== $campaignPostId) {
+                $language = sanitize_key(Language::for_post($sourceId, false));
+            }
+        }
+
+        return $language;
+    }
+
+    /**
+     * Runs $render in the campaign's language: the translation plugin's current
+     * language (which posts the queries find, their links) and the WordPress
+     * locale (translated strings). Without it a letter is built in whatever
+     * language the request happens to be in -- on an admin screen the editor's
+     * own, so a Latvian letter sent as a test from there came out with English
+     * headings and English articles.
+     *
+     * @template T
+     * @param int           $campaignPostId Campaign post ID.
+     * @param callable(): T $render         What to run.
+     * @return T
+     */
+    public static function inLanguage(int $campaignPostId, callable $render)
+    {
+        $language = self::language($campaignPostId);
+        if ($language === '') {
+            return $render();
+        }
+
+        $switched = Language::switch_to($language);
+        $locale   = Language::locale_for($language);
+        $localed  = $locale !== '' && function_exists('switch_to_locale') && switch_to_locale($locale);
+
+        try {
+            return $render();
+        } finally {
+            if ($localed) {
+                restore_previous_locale();
+            }
+            if ($switched) {
+                Language::restore();
+            }
+        }
     }
 
     /**
@@ -1050,7 +1097,7 @@ class Campaigns
 
         ShortCodes::setCampaign($campaign);
         try {
-            $templateHTML = do_shortcode($templateHTML);
+            $templateHTML = self::inLanguage((int) $campaignPostId, static fn() => do_shortcode($templateHTML));
         } finally {
             ShortCodes::setCampaign(null);
         }

@@ -80,6 +80,31 @@ class LanguageTest extends WP_UnitTestCase
         $this->assertSame('', ShortCodes::weHaveNewPostsSinceLastSentOut(['campaign_id' => $this->campaignId, 'lang' => 'ru']));
     }
 
+    public function testARunCopySpeaksItsSourceCampaignsLanguage(): void
+    {
+        $run = Campaigns::addCampaign('PHPUnit Run Copy', 'Subject', 'Title', 'Content', [], 'test-template');
+        update_post_meta($run, Campaigns::RUN_SOURCE_META, $this->campaignId);
+
+        $this->assertSame($this->multilingual ? 'ru' : '', Campaigns::language($run));
+    }
+
+    public function testALetterIsBuiltInItsCampaignsLanguage(): void
+    {
+        F::$current = 'en';
+        add_shortcode('phpunit_lang', static fn() => \Lauzis\WpPackages\I18n\Language::current());
+
+        $html = \Mawiblah\Templates::renderWithCampaign('[phpunit_lang]', $this->campaignId);
+
+        if ($this->multilingual) {
+            $this->assertSame('ru', $html, 'Built from an English admin screen, a Russian letter is still Russian.');
+            $this->assertSame('en', \Lauzis\WpPackages\I18n\Language::current(), 'The screen is back in its own language.');
+        } else {
+            $this->assertSame(\Lauzis\WpPackages\I18n\Language::current(), $html);
+        }
+
+        remove_shortcode('phpunit_lang');
+    }
+
     private function publishPostAgo(int $seconds): int
     {
         return self::factory()->post->create([

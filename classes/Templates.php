@@ -25,7 +25,9 @@ class Templates
         ShortCodes::setCampaign($campaign);
 
         try {
-            return do_shortcode($content);
+            return $campaignPostId
+                ? Campaigns::inLanguage($campaignPostId, static fn() => do_shortcode($content))
+                : do_shortcode($content);
         } finally {
             ShortCodes::setCampaign(null);
         }
@@ -116,7 +118,7 @@ class Templates
                     'status'   => $statusCode,
                 ]);
 
-                return do_shortcode($content);
+                return self::renderWithCampaign($content, $campaignPostId);
             }
 
             Logs::addError('template', "REST loopback returned unexpected response", ['template' => $templateName, 'status' => $statusCode, 'body' => substr($body, 0, 300)]);

@@ -3,7 +3,7 @@ Contributors: lauzis
 Tags: email, newsletter, marketing, mailchimp alternative, subscribers
 Requires at least: 5.0
 Tested up to: 6.9
-Stable tag: 1.1.19
+Stable tag: 1.1.20
 Requires PHP: 8.2
 License: GPLv3
 License URI: http://www.gnu.org/licenses/gpl.html
@@ -71,6 +71,10 @@ Technically yes, but it is not recommended. The plugin sends emails individually
 8. MVP version
 
 == Changelog ==
+
+= 1.1.20 =
+*   Speed: Background sends keep one SMTP connection open for 50 e-mails instead of connecting, starting TLS and logging in for every message, which took about half of each e-mail's four seconds. Off with the mawiblah_smtp_keep_alive filter.
+*   New: A send rejected because the address's domain cannot take mail ("nullMX", or "Domain not found" when this server cannot find the domain either) moves the subscriber to Failing Email at once, without waiting for the failure threshold.
 
 = 1.1.19 =
 *   Fix: the schedule's run history shows the counts of a run still sending, read live from its campaign, and how many subscribers are left. They used to stay 0 until the send finished, as the history is only written then.

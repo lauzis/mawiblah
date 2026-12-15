@@ -47,6 +47,9 @@ class CronSend
      */
     const RESUME_WITHIN = 86400;
 
+    /** Messages sent over one SMTP connection before it is closed and opened again. */
+    private const MESSAGES_PER_CONNECTION = 50;
+
     /** How often, at most, a busy batch refreshes LAST_ACTIVITY_META. */
     const ACTIVITY_INTERVAL = 30;
 
@@ -251,6 +254,9 @@ class CronSend
         $batchCount = 0;
         $hasMore    = false;
 
+        $keepAlive = self::keepSmtpAlive();
+        $sinceConnect = 0;
+
         foreach ($audiences as $audienceId) {
             $subscribers = Subscribers::getSubscribersByAudience($audienceId);
 
@@ -369,11 +375,34 @@ class CronSend
                 } else {
                     $emailsFailed++;
                     Subscribers::sentEmailFailed($subscriber->id, $campaignPostId, $mailerError ?: 'wp_mail returned false');
+
+                    // A domain that does not exist will not exist next month
+                    // either: no need to wait for the failure threshold.
+                    if (self::isDeadDomain($email, $mailerError)
+                        && Subscribers::moveToFailingEmail((int) $subscriber->id)) {
+                        Logs::addLog('cron-send', "Moved {$email} to Failing Email: the domain does not take mail", [
+                            'campaignPostId' => $campaignPostId,
+                            'subscriberId'   => $subscriber->id,
+                            'error'          => $mailerError,
+                        ]);
+                    }
+                }
+
+                // Servers cap how many messages one connection may carry; start
+                // a fresh one now and then rather than find the cap by failing.
+                if ($keepAlive && ++$sinceConnect >= self::MESSAGES_PER_CONNECTION) {
+                    self::closeSmtp();
+                    $sinceConnect = 0;
                 }
 
                 Campaigns::updateCounters($campaign, $emailsSent, $emailsFailed, $emailsSkipped, $emailsUnsubed);
                 $batchCount++;
             }
+        }
+
+        if ($keepAlive) {
+            self::closeSmtp();
+            remove_action('phpmailer_init', $keepAlive, PHP_INT_MAX - 1);
         }
 
         Logs::addLog('cron-send', "Batch finished: {$campaign->post_title}", [
@@ -653,5 +682,68 @@ class CronSend
     public static function clearDoNotDisturbOverride(int $campaignPostId): void
     {
         delete_post_meta($campaignPostId, self::DND_OVERRIDE_META);
+    }
+
+    /**
+     * Keeps the SMTP connection open between the e-mails of a batch.
+     *
+     * wp_mail() otherwise connects, says STARTTLS, logs in and quits for every
+     * single message: about two of the four seconds each e-mail took. PHPMailer
+     * keeps the session when SMTPKeepAlive is on, and resets it (RSET) after a
+     * rejected recipient, so one bad address does not spoil the next message.
+     * Switched off with the `mawiblah_smtp_keep_alive` filter.
+     *
+     * @return callable|null The phpmailer_init callback, to remove afterwards; null when off.
+     */
+    private static function keepSmtpAlive(): ?callable
+    {
+        if (!apply_filters('mawiblah_smtp_keep_alive', true)) {
+            return null;
+        }
+
+        $callback = static function ($mailer): void {
+            $mailer->SMTPKeepAlive = true;
+        };
+        add_action('phpmailer_init', $callback, PHP_INT_MAX - 1);
+
+        return $callback;
+    }
+
+    /** Closes the shared SMTP connection, if one is open. */
+    private static function closeSmtp(): void
+    {
+        global $phpmailer;
+
+        if (is_object($phpmailer) && method_exists($phpmailer, 'smtpClose')) {
+            $phpmailer->smtpClose();
+        }
+    }
+
+    /**
+     * Whether a failed send means the address's domain cannot receive mail.
+     *
+     * "nullMX" says so for good (RFC 7505). "Domain not found" can also come
+     * from a DNS hiccup on the mail server's side, so it counts only when this
+     * server cannot find the domain either: no MX, no A, no AAAA record.
+     */
+    public static function isDeadDomain(string $email, string $error): bool
+    {
+        if (preg_match('/does not accept mail|null ?MX/i', $error)) {
+            return true;
+        }
+
+        if (!preg_match('/Domain not found|Host or domain name not found/i', $error)) {
+            return false;
+        }
+
+        $domain = strtolower((string) substr((string) strrchr($email, '@'), 1));
+
+        if ($domain === '' || !function_exists('checkdnsrr')) {
+            return false;
+        }
+
+        return !checkdnsrr($domain . '.', 'MX')
+            && !checkdnsrr($domain . '.', 'A')
+            && !checkdnsrr($domain . '.', 'AAAA');
     }
 }

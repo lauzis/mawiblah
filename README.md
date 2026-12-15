@@ -72,6 +72,9 @@ The initial version was built by hand. From version 1.0.9 onward, most changes h
 
 ## Change log
 
+### --- 1.1.19 ---
+- **Fix:** the schedule's run history shows the counts of a run still sending, read live from its campaign, and how many subscribers are left. They used to stay 0 until the send finished, as the history is only written then.
+
 ### --- 1.1.18 ---
 - **New:** `[mawiblah_subject]` -- the campaign's subject, escaped (the site name with no campaign).
   `emoji="0"` strips the emoji: `wp_staticize_emoji_for_email` turns every emoji in an e-mail into an

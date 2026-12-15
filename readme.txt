@@ -3,7 +3,7 @@ Contributors: lauzis
 Tags: email, newsletter, marketing, mailchimp alternative, subscribers
 Requires at least: 5.0
 Tested up to: 6.9
-Stable tag: 1.1.18
+Stable tag: 1.1.19
 Requires PHP: 8.2
 License: GPLv3
 License URI: http://www.gnu.org/licenses/gpl.html
@@ -71,6 +71,9 @@ Technically yes, but it is not recommended. The plugin sends emails individually
 8. MVP version
 
 == Changelog ==
+
+= 1.1.19 =
+*   Fix: the schedule's run history shows the counts of a run still sending, read live from its campaign, and how many subscribers are left. They used to stay 0 until the send finished, as the history is only written then.
 
 = 1.1.18 =
 *   New: [mawiblah_subject] puts the campaign's e-mail subject into a template, for its <title>; [mawiblah_subject emoji="0"] leaves the emoji out, which WordPress would otherwise turn into image tags shown as text.

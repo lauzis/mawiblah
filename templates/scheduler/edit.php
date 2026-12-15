@@ -437,6 +437,22 @@ $scheduledCampaign = $isEdit ? Campaigns::getCampaignById((int) $scheduler->camp
                             $runFinished = (int) ($run['finished'] ?? 0);
                             $runReason   = $run['skipped_reason'] ?? '';
                             $runIsTest   = !empty($run['test']);
+
+                            // The run's counts are written when it finishes; while it
+                            // is still sending, read them live off its campaign.
+                            $runLive = null;
+                            if (!$runFinished && !$runReason && !$runIsTest && !empty($run['campaign_id'])) {
+                                $runLiveId = (int) $run['campaign_id'];
+                                wp_cache_delete($runLiveId, 'post_meta');
+                                $runLive = [
+                                    'sent'    => (int) get_post_meta($runLiveId, 'emailsSend', true),
+                                    'failed'  => (int) get_post_meta($runLiveId, 'emailsFailed', true),
+                                    'skipped' => (int) get_post_meta($runLiveId, 'emailsSkipped', true),
+                                    'unsubed' => (int) get_post_meta($runLiveId, 'emailsUnsubed', true),
+                                    'total'   => (int) get_post_meta($runLiveId, 'totalSubscribers', true),
+                                ];
+                                $run = array_merge($run, $runLive);
+                            }
                             ?>
                             <tr>
                                 <td><?php echo $runStarted ? esc_html(wp_date('Y-m-d H:i', $runStarted, $schedulerTz)) : '—'; ?></td>
@@ -448,6 +464,18 @@ $scheduledCampaign = $isEdit ? Campaigns::getCampaignById((int) $scheduler->camp
                                         echo esc_html(wp_date('Y-m-d H:i', $runFinished, $schedulerTz));
                                     } else {
                                         echo '<em>' . esc_html__('still sending', 'mawiblah') . '</em>';
+                                        if ($runLive && $runLive['total']) {
+                                            $runLeft = max(0, $runLive['total'] - $runLive['sent'] - $runLive['failed'] - $runLive['skipped'] - $runLive['unsubed']);
+                                            printf(
+                                                '<br><span class="description">%s</span>',
+                                                esc_html(sprintf(
+                                                    /* translators: 1: subscribers not handled yet, 2: all subscribers of the send */
+                                                    __('%1$d of %2$d left', 'mawiblah'),
+                                                    $runLeft,
+                                                    $runLive['total']
+                                                ))
+                                            );
+                                        }
                                     }
                                     ?>
                                 </td>
@@ -511,7 +539,7 @@ $scheduledCampaign = $isEdit ? Campaigns::getCampaignById((int) $scheduler->camp
                         <?php
                         printf(
                             /* translators: %d: number of runs kept */
-                            esc_html__('The last %d runs, test runs included, are kept. Counts come from the campaign as it finished; a run that sent nothing says why.', 'mawiblah'),
+                            esc_html__('The last %d runs, test runs included, are kept. Counts come from the campaign as it finished, or as it stands for a run still sending; a run that sent nothing says why.', 'mawiblah'),
                             (int) \Mawiblah\Scheduler::HISTORY_LIMIT
                         );
                         ?>

@@ -1,3 +1,19 @@
+<?php
+/*
+ * Reserved keys, taken out before the series are drawn:
+ *   '__labels'  one label per column (a date, a weekday, an hour), shown under
+ *               the bars and in each bar's tooltip.
+ *   '__caption' a line under the chart, e.g. which end is the newest.
+ * Every other key is a series: label => list of values, one per column.
+ */
+$labels  = [];
+$caption = '';
+if (isset($data) && is_array($data)) {
+    $labels  = array_values((array) ($data['__labels'] ?? []));
+    $caption = (string) ($data['__caption'] ?? '');
+    unset($data['__labels'], $data['__caption']);
+}
+?>
 <?php if (!isset($data) || !is_array($data) || count($data) === 0): ?>
     <div class="stats-box-email-container">
         <?php esc_html_e('No data to display.', 'mawiblah'); ?>
@@ -33,20 +49,32 @@ $oneItem = $arrayItemCount === 1;
 <div class="stats-box-email-container">
     <div class="stats-box-email-sent">
         <?php foreach ($data[$keys[0]] as $index => $clicks): ?>
-            <div class="stats-box-bar-group">
+            <?php $columnLabel = isset($labels[$index]) ? (string) $labels[$index] : ''; ?>
+            <div class="stats-box-bar-group"<?= $columnLabel !== '' ? ' title="' . esc_attr($columnLabel) . '"' : '' ?>>
                 <?php foreach ($keys as $colorIndex => $k2): ?>
                     <?php
                     $count = $data[$k2][$index];
                     $max = $oneItem ? $maxOfMax : $maxArray[$k2];
                     $color = $colors[$colorIndex];
                     ?>
-                    <div class="mawiblah-stats-bar <?= esc_attr($color); ?>" style="height:<?= floor($count / $max * 100); ?>%">
+                    <?php $tooltip = ($columnLabel !== '' ? $columnLabel . ' — ' : '') . $k2 . ': ' . $count; ?>
+                    <div class="mawiblah-stats-bar <?= esc_attr($color); ?>" style="height:<?= floor($count / $max * 100); ?>%" title="<?= esc_attr($tooltip) ?>">
                         <div><?= esc_html($count) ?></div>
                     </div>
                 <?php endforeach; ?>
             </div>
         <?php endforeach; ?>
     </div>
+    <?php if ($labels): ?>
+        <div class="stats-box-x-labels">
+            <?php foreach ($data[$keys[0]] as $index => $unused): ?>
+                <div><?= esc_html((string) ($labels[$index] ?? '')) ?></div>
+            <?php endforeach; ?>
+        </div>
+    <?php endif; ?>
+    <?php if ($caption !== ''): ?>
+        <p class="stats-box-caption"><?= esc_html($caption) ?></p>
+    <?php endif; ?>
     <div class="stats-box-email-sent-labels">
         <table>
             <thead>
@@ -211,6 +239,37 @@ $oneItem = $arrayItemCount === 1;
         margin-top: 20px;
     }
 
+    /* One cell per column, lined up with the bar groups above (same padding). */
+    .stats-box-x-labels {
+        display: flex;
+        padding: 4px 5px 0;
+        font-size: 11px;
+        line-height: 1.3;
+        color: #50575e;
+    }
+
+    .stats-box-x-labels div {
+        flex: 1 1 0;
+        min-width: 0;
+        padding: 0 5px;
+        text-align: center;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .stats-box-caption {
+        margin: 6px 0 0;
+        font-size: 12px;
+        color: #50575e;
+        font-style: italic;
+    }
+
+    .mawiblah-stats-bar:hover {
+        filter: brightness(.92);
+        cursor: default;
+    }
+
     .stats-box-email-sent-labels table {
         width: 100%;
     }
@@ -244,11 +303,16 @@ $oneItem = $arrayItemCount === 1;
         flex-direction: row;
     }
 
+    /* The value sits just above its bar, so a short or empty bar does not
+       push it down over the labels under the chart. */
     .mawiblah-stats-bar div {
         position: absolute;
-        top: 0;
+        bottom: 100%;
         left: 50%;
         transform: translateX(-50%);
+        font-size: 11px;
+        line-height: 16px;
+        white-space: nowrap;
     }
 
     .stats-line {

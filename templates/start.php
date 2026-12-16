@@ -33,6 +33,7 @@ Templates::loadTemplate('stats/styles.php', []);
     <?php Templates::loadTemplate('stats/overall-unique.php', []); ?>
     <?php Templates::loadTemplate('stats/overall-rating.php', []); ?>
     <?php Templates::loadTemplate('stats/overall-clicks.php', []); ?>
+    <?php Templates::loadTemplate('stats/overall-delay.php', []); ?>
     <?php Templates::loadTemplate('stats/overall-days.php', []); ?>
     <?php Templates::loadTemplate('stats/overall-hours.php', []); ?>
 
@@ -59,6 +60,7 @@ Templates::loadTemplate('stats/styles.php', []);
     <?php Templates::loadTemplate('stats/last-raw.php', $lastCampaignData); ?>
     <?php Templates::loadTemplate('stats/last-conversion.php', $lastCampaignData); ?>
     <?php Templates::loadTemplate('stats/last-links.php', $lastCampaignData); ?>
+    <?php Templates::loadTemplate('stats/last-delay.php', $lastCampaignData); ?>
     <?php Templates::loadTemplate('stats/last-days.php', $lastCampaignData); ?>
     <?php Templates::loadTemplate('stats/last-hours.php', $lastCampaignData); ?>
 </div>

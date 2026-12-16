@@ -17,6 +17,7 @@ use Mawiblah\Templates;
             }
             ?>
 
+            <?php $dataForBarGraph['__labels'] = array_map(static fn($h) => $h . ':00', array_keys($activeHours)); ?>
             <div class="graph-wrap">
                 <?php Templates::loadTemplate('campaign/bar-graph.php', $dataForBarGraph); ?>
             </div>

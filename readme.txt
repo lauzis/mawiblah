@@ -3,7 +3,7 @@ Contributors: lauzis
 Tags: email, newsletter, marketing, mailchimp alternative, subscribers
 Requires at least: 5.0
 Tested up to: 6.9
-Stable tag: 1.1.20
+Stable tag: 1.1.21
 Requires PHP: 8.2
 License: GPLv3
 License URI: http://www.gnu.org/licenses/gpl.html
@@ -71,6 +71,12 @@ Technically yes, but it is not recommended. The plugin sends emails individually
 8. MVP version
 
 == Changelog ==
+
+= 1.1.21 =
+*   Fix: The weekday rating (dashboard widget and statistics page) divided all clicks on a weekday by the campaigns started on it. Most clicks come within a day of the send, so it showed the send day, and one large campaign made Sunday look best. It now compares campaigns by the weekday they were sent: clicks per 100 e-mails, with how many campaigns each day has.
+*   New: "When clicks come" chart: clicks by days after the send (same day, 1–7 days, more than 7), for each campaign and averaged over the last 12.
+*   New: Charts show what each column is: dates, weekdays, hours or months under the bars, a tooltip on each bar, and a line saying which end is the newest.
+*   Fix: Statistics only count campaigns that were sent. A campaign the scheduler prepares for next month showed up as the "last campaign", all zeros.
 
 = 1.1.20 =
 *   Speed: Background sends keep one SMTP connection open for 50 e-mails instead of connecting, starting TLS and logging in for every message, which took about half of each e-mail's four seconds. Off with the mawiblah_smtp_keep_alive filter.

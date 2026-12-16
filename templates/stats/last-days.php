@@ -21,6 +21,7 @@ $lastCampaign = $data['campaign'];
                 }
             ?>
 
+            <?php $dataForBarGraph['__labels'] = array_map([Templates::class, 'getDayTranslation'], array_keys($activeDays)); ?>
             <div class="graph-wrap">
                 <?php Templates::loadTemplate('campaign/bar-graph.php', $dataForBarGraph); ?>
             </div>

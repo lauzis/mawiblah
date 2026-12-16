@@ -11,6 +11,8 @@ use Mawiblah\Templates;
                         __('Sent emails', 'mawiblah') => $statsData[Campaigns::STAT_SENT],
                         __('Links clicked', 'mawiblah') => $statsData[Campaigns::STAT_LINKS_CLICKED],
                 ];
+                $dataForDisplay['__labels'] = Campaigns::getLastCampaignLabels(12);
+                $dataForDisplay['__caption'] = __('Each column is one campaign, by its send date; the newest is on the left.', 'mawiblah');
                 Templates::loadTemplate('campaign/bar-graph.php', $dataForDisplay);
                 ?>
             </div>

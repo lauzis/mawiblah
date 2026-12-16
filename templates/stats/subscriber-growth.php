@@ -12,6 +12,8 @@ use Mawiblah\Templates;
             __('New Subscribers', 'mawiblah') => array_values($growthStats)
         ];
         
+        $dataForDisplay['__labels'] = array_keys($growthStats);
+        $dataForDisplay['__caption'] = __('Each column is one month; the newest is on the right.', 'mawiblah');
         Templates::loadTemplate('campaign/bar-graph.php', $dataForDisplay);
         ?>
     </div>

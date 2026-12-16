@@ -83,6 +83,7 @@
         <?php \Mawiblah\Templates::loadTemplate('stats/campaign-raw.php', $campaignData); ?>
         <?php \Mawiblah\Templates::loadTemplate('stats/campaign-conversion.php', $conversionData); ?>
         <?php \Mawiblah\Templates::loadTemplate('stats/last-links.php', $campaignData); ?>
+        <?php \Mawiblah\Templates::loadTemplate('stats/last-delay.php', $campaignData); ?>
         <?php \Mawiblah\Templates::loadTemplate('stats/last-days.php', $campaignData); ?>
         <?php \Mawiblah\Templates::loadTemplate('stats/last-hours.php', $campaignData); ?>
     </div>

@@ -344,6 +344,7 @@ class Campaigns
             ]);
             echo '</div></section>';
         }
+        \Mawiblah\Templates::loadTemplate('stats/last-delay.php', $campaignData);
         \Mawiblah\Templates::loadTemplate('stats/last-days.php', $campaignData);
         \Mawiblah\Templates::loadTemplate('stats/last-hours.php', $campaignData);
         if (\Mawiblah\Settings::openTrackingEnabled()) {
@@ -933,11 +934,19 @@ class Campaigns
      */
     public static function getLastCampaigns(int $limit = 5): array
     {
+        // Only campaigns that went out: a campaign the scheduler prepared for
+        // next month exists already, and as "the last campaign" it put a row
+        // of zeros into every chart.
         $wpQuery = new \WP_Query([
             'post_type' => self::postType(),
             'posts_per_page' => $limit,
             'orderby' => 'date',
             'order' => 'DESC',
+            'meta_query' => [[
+                'key' => 'campaignStarted',
+                'value' => '',
+                'compare' => '!=',
+            ]],
         ]);
 
         $campaigns = [];
@@ -1555,6 +1564,145 @@ class Campaigns
      * @param int $limit Number of recent campaigns to include (default 12).
      * @return array Map of weekday name to campaign start count.
      */
+    /**
+     * The send date of each of the last N campaigns, in the order getLastCampaigns()
+     * returns them (newest first): labels for the per-campaign charts.
+     *
+     * @return string[]
+     */
+    public static function getLastCampaignLabels(int $limit): array
+    {
+        $labels = [];
+
+        foreach (self::getLastCampaigns($limit) as $campaign) {
+            $started = (int) ($campaign->campaignStarted ?? 0);
+            $labels[] = $started ? wp_date('d.m.Y', $started) : (string) $campaign->post_title;
+        }
+
+        return $labels;
+    }
+
+    /**
+     * Clicks per 100 e-mails sent, averaged per weekday the campaign went out.
+     *
+     * The question the weekday chart is there to answer is which day to send
+     * on. Counting clicks by the day they happen cannot: most clicks come in
+     * the first 24 hours, so the busiest day is simply the send day, and one
+     * big campaign makes its weekday look best. Comparing campaigns by their
+     * send day, each by its own rate, can.
+     *
+     * @return array<string, array{campaigns: int, rate: float}> Monday..Sunday.
+     */
+    public static function getClickRateBySendWeekday(int $limit = 12): array
+    {
+        $days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+        $rates = array_fill_keys($days, []);
+
+        foreach (self::getLastCampaigns($limit) as $campaign) {
+            $started = (int) ($campaign->campaignStarted ?? 0);
+            $sent = (int) ($campaign->emailsSend ?? 0);
+
+            if (!$started || $sent < 1) {
+                continue;
+            }
+
+            $clicks = count((array) get_post_meta($campaign->id, 'click_time', false));
+            // DateTime::format, not wp_date(): wp_date() translates the day
+            // name, and the keys here are the English ones.
+            $day = (new \DateTimeImmutable('@' . $started))->setTimezone(wp_timezone())->format('l');
+            $rates[$day][] = $clicks / $sent * 100;
+        }
+
+        $result = [];
+        foreach ($rates as $day => $list) {
+            $result[$day] = [
+                'campaigns' => count($list),
+                'rate' => $list ? round(array_sum($list) / count($list), 1) : 0.0,
+            ];
+        }
+
+        return $result;
+    }
+
+    /** Labels of the click-delay buckets, index 0..8. */
+    public static function clickDelayLabels(): array
+    {
+        return [
+            __('Same day', 'mawiblah'),
+            __('1 day later', 'mawiblah'),
+            __('2 days', 'mawiblah'),
+            __('3 days', 'mawiblah'),
+            __('4 days', 'mawiblah'),
+            __('5 days', 'mawiblah'),
+            __('6 days', 'mawiblah'),
+            __('7 days', 'mawiblah'),
+            __('More than 7 days', 'mawiblah'),
+        ];
+    }
+
+    /**
+     * Clicks of one campaign counted by how many calendar days after the send
+     * they came: 0 = the send day, 1..7, and 8 = more than 7 days later.
+     *
+     * Calendar days in the site's time zone, so a click at 23:00 on the send
+     * day and one at 07:00 the next morning land in different buckets.
+     *
+     * @return int[] Nine counts.
+     */
+    public static function getClickDelayCounts(object $campaign): array
+    {
+        $buckets = array_fill(0, 9, 0);
+        $started = (int) ($campaign->campaignStarted ?? 0);
+
+        if (!$started) {
+            return $buckets;
+        }
+
+        $zone = wp_timezone();
+        $sendDay = (new \DateTimeImmutable('@' . $started))->setTimezone($zone)->setTime(0, 0);
+
+        foreach ((array) get_post_meta($campaign->id, 'click_time', false) as $time) {
+            $time = (int) $time;
+            if ($time < $started) {
+                continue;
+            }
+
+            $clickDay = (new \DateTimeImmutable('@' . $time))->setTimezone($zone)->setTime(0, 0);
+            $days = (int) $sendDay->diff($clickDay)->days;
+            $buckets[min($days, 8)]++;
+        }
+
+        return $buckets;
+    }
+
+    /**
+     * Share of clicks (%) per delay bucket across the last N campaigns, each
+     * campaign weighted the same, so one large send does not set the shape.
+     *
+     * @return float[] Nine percentages.
+     */
+    public static function getClickDelayShares(int $limit = 12): array
+    {
+        $sums = array_fill(0, 9, 0.0);
+        $counted = 0;
+
+        foreach (self::getLastCampaigns($limit) as $campaign) {
+            $counts = self::getClickDelayCounts($campaign);
+            $total = array_sum($counts);
+
+            if ($total < 1) {
+                continue;
+            }
+
+            foreach ($counts as $i => $count) {
+                $sums[$i] += $count / $total * 100;
+            }
+            $counted++;
+        }
+
+        return array_map(static fn($sum) => $counted ? round($sum / $counted, 1) : 0.0, $sums);
+    }
+
     public static function getCampaignStartTimesByDayOfWeek(int $limit = 12): array
     {
         $campaigns = self::getLastCampaigns($limit);
